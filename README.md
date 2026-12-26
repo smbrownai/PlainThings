@@ -48,4 +48,4 @@ On Mac, local buffers live under `~/Library/Application Support/PlainThings/`; i
 
 Plain Things is open source under the [MIT License](LICENSE). The bundled fonts remain under the SIL Open Font License 1.1; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
-See [publishing source safely](docs/PUBLISHING.md) for staged-file checks and local-only configuration.
+See [publishing source safely](docs/PUBLISHING.md) for commit/push hooks, the GitHub safety workflow and local-only configuration.
