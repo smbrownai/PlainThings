@@ -39,10 +39,11 @@ struct TextExport: FileDocument {
 
 enum Panel: String, Identifiable {
   case switcher = "Switch Buffer"
+  case quickAccess = "Add to Quick Access"
   case trash = "Recently Deleted"
   case versions = "Version History"
   case preview = "Preview"
-  case assistant = "Assistant"
+  case assistant = "AI Assistance"
   case github = "GitHub"
   var id: String { rawValue }
 }
@@ -57,6 +58,7 @@ struct ToolPanel: View {
       Group {
         switch panel {
         case .switcher: Switcher(library: library)
+        case .quickAccess: Switcher(library: library, addingToQuickAccess: true)
         case .trash: TrashView(library: library)
         case .versions: VersionsView(library: library, note: note).id(note.id)
         case .preview:
@@ -84,11 +86,14 @@ struct ToolPanel: View {
         case .github: TransferView(library: library, note: note)
         }
       }
-      .disabled(library.busy)
+      .disabled(library.busy && panel != .assistant)
       .navigationTitle(panel == .preview ? note.language.previewTitle ?? panel.rawValue : panel.rawValue)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        if library.busy {
+        if panel == .assistant {
+          Button("Close AI panel", systemImage: "xmark") { library.panel = nil }
+            .labelStyle(.iconOnly).disabled(library.busy)
+        } else if library.busy {
           ProgressView()
           if panel == .assistant || panel == .github {
             Button("Stop") { library.work?.cancel() }
@@ -153,36 +158,66 @@ extension Library {
 
 struct QuickAccess: View {
   let library: Library
+  @State private var position = ScrollPosition()
+  @State private var viewport = TabViewport()
+  private struct TabViewport: Equatable {
+    var offset: CGFloat = 0
+    var width: CGFloat = 0
+    var contentWidth: CGFloat = 0
+    var left: Bool { offset > 1 }
+    var right: Bool { offset + width < contentWidth - 1 }
+  }
   var body: some View {
     let indexed = Dictionary(uniqueKeysWithValues: library.notes.map { ($0.id, $0) })
     ScrollViewReader { reader in
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          ForEach(library.pins.compactMap { indexed[$0] }) { item in
-            Button {
-              library.selection = item.id
-            } label: {
-              Text(item.title).lineLimit(1).frame(maxWidth: 190)
-                .font(.subheadline.weight(item.id == library.selection ? .semibold : .regular))
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(
-                  item.id == library.selection ? Color.accentColor.opacity(0.15) : Color.clear,
-                  in: Capsule())
-            }.id(item.id)
-              .accessibilityLabel("Open " + item.title)
-              .contextMenu {
-                Button("Move Left") { library.movePin(item.id, by: -1) }.disabled(
-                  item.id == library.pins.first)
-                Button("Move Right") { library.movePin(item.id, by: 1) }.disabled(
-                  item.id == library.pins.last)
-                Button("Unpin") { library.togglePin(item.id) }
-              }
+      HStack(spacing: 0) {
+        scrollButton(left: true, visible: viewport.left)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 4) {
+            ForEach(library.pins.compactMap { indexed[$0] }) { item in
+              Button { library.selection = item.id } label: {
+                Text(item.title).lineLimit(1).frame(maxWidth: 190)
+                  .font(.subheadline.weight(item.id == library.selection ? .semibold : .regular))
+                  .padding(.horizontal, 12).padding(.vertical, 5)
+                  .background(item.id == library.selection ? Color.accentColor.opacity(0.15) : Color.clear, in: Capsule())
+              }.id(item.id)
+                .accessibilityLabel("Open " + item.title)
+                .contextMenu {
+                  Button("Move Left") { library.movePin(item.id, by: -1) }.disabled(item.id == library.pins.first)
+                  Button("Move Right") { library.movePin(item.id, by: 1) }.disabled(item.id == library.pins.last)
+                  Button("Unpin") { library.togglePin(item.id) }
+                }
+            }
+            if library.pins.isEmpty {
+              Text("Add buffers for quick access").font(.caption).foregroundStyle(.secondary)
+            }
           }
-        }.padding(.horizontal, 12).frame(height: 44)
-      }.background(.bar)
-        .onChange(of: library.selection, initial: true) { _, id in if let id { reader.scrollTo(id) }
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: TabViewport.self) { geometry in
+          TabViewport(offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                      width: geometry.containerSize.width, contentWidth: geometry.contentSize.width)
+        } action: { _, value in viewport = value }
+        scrollButton(left: false, visible: viewport.right)
+        Button("Add buffer to Quick Access", systemImage: "plus") { library.panel = .quickAccess }
+          .labelStyle(.iconOnly).frame(width: 36, height: 36)
+      }.buttonStyle(.plain).padding(.horizontal, 4).frame(height: 38).background(.bar)
+        .accessibilityLabel("Quick-access bar")
+        .onChange(of: library.selection, initial: true) { _, id in
+          if let id, library.pins.contains(id) { reader.scrollTo(id) }
         }
     }
+  }
+  private func scrollButton(left: Bool, visible: Bool) -> some View {
+    Button {
+      let step = max(100, viewport.width * 0.75)
+      let target = min(max(0, viewport.offset + (left ? -step : step)), max(0, viewport.contentWidth - viewport.width))
+      withAnimation { position.scrollTo(x: target) }
+    } label: {
+      Image(systemName: left ? "chevron.left" : "chevron.right").font(.caption.weight(.semibold))
+        .frame(width: 30, height: 36)
+    }.accessibilityLabel(left ? "Scroll tabs left" : "Scroll tabs right")
+      .opacity(visible ? 1 : 0).disabled(!visible).accessibilityHidden(!visible)
   }
 }
 
@@ -209,13 +244,24 @@ extension View {
 
 private struct Switcher: View {
   let library: Library
+  var addingToQuickAccess = false
   @State private var search = ""
   @State private var matches = Set<UUID>()
   var body: some View {
     List(library.notes.filter { search.isEmpty || matches.contains($0.id) }) { note in
-      Button(note.title) {
-        library.selection = note.id
+      Button {
+        if addingToQuickAccess {
+          if !library.pins.contains(note.id) { library.togglePin(note.id) }
+        } else { library.selection = note.id }
         library.panel = nil
+      } label: {
+        HStack {
+          Text(note.title)
+          Spacer()
+          if addingToQuickAccess && library.pins.contains(note.id) {
+            Label("Already added", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
+          }
+        }
       }
     }.bufferSearch(library, query: $search, matches: $matches, literal: true)
       .searchable(text: $search)

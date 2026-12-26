@@ -7,9 +7,9 @@ import PlainThingsCore
 @MainActor final class PresentationTests: XCTestCase {
     func testKeyStatusInAppKitWithoutAnActiveSwiftUIScene() async throws {
         _ = NSApplication.shared
-        let status = AssistantModelStatus(provider: .gemini, model: "Test") { credential in
+        let status = AssistantModelStatus(provider: .gemini, model: "Test", containsKey: { credential in
             credential == .gemini
-        }
+        })
         let host = NSHostingController(rootView: status.environment(\.scenePhase, .inactive).fixedSize())
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
@@ -73,11 +73,11 @@ import PlainThingsCore
         model.create(title: "AI Usage"); model.create(title: "Another buffer")
         for (scheme, name) in [(ColorScheme.dark, "quick-access-dark"), (.light, "quick-access-light")] {
             let host = NSHostingView(rootView: QuickAccessBar(model: model).environment(\.colorScheme, scheme))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 44), styleMask: [.titled], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 36), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.contentView = host
-            host.frame = NSRect(x: 0, y: 0, width: 700, height: 44)
+            host.frame = NSRect(x: 0, y: 0, width: 700, height: 36)
             host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(50))
-            XCTAssertEqual(host.fittingSize.height, 44)
+            XCTAssertEqual(host.fittingSize.height, 36)
             if let output = ProcessInfo.processInfo.environment["PLAINTHINGS_VERIFICATION_OUTPUT"],
                let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                 host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -91,9 +91,9 @@ import PlainThingsCore
         model.unpin(active)
         for (scheme, name) in [(ColorScheme.dark, "quick-access-empty-dark"), (.light, "quick-access-empty-light")] {
             let host = NSHostingView(rootView: QuickAccessBar(model: model).environment(\.colorScheme, scheme))
-            host.frame = NSRect(x: 0, y: 0, width: 700, height: 44)
+            host.frame = NSRect(x: 0, y: 0, width: 700, height: 36)
             host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(50))
-            XCTAssertEqual(host.fittingSize.height, 44)
+            XCTAssertEqual(host.fittingSize.height, 36)
             XCTAssertEqual(model.current?.id, active); XCTAssertTrue(model.pinnedIDs.isEmpty)
             if let output = ProcessInfo.processInfo.environment["PLAINTHINGS_VERIFICATION_OUTPUT"],
                let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {

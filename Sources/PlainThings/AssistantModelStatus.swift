@@ -5,6 +5,8 @@ import SwiftUI
 struct AssistantModelStatus: View {
     let provider: Provider
     let model: String
+    var statusOnly = false
+    var openSettings: (() -> Void)? = nil
     var containsKey: @Sendable (Credential) throws -> Bool = { try Keychain.contains($0) }
     #if os(macOS)
     @State private var activation = 0
@@ -28,8 +30,19 @@ struct AssistantModelStatus: View {
     }
 
     var body: some View {
-        Text(status?.label(model: model) ?? "Checking Keychain…")
-            .textSelection(.enabled)
+        Group {
+            if case .saved = status, statusOnly {
+                EmptyView()
+            } else {
+                HStack {
+                    Text(status?.label(model: model) ?? "Checking Keychain…")
+                        .textSelection(.enabled)
+                    if status != nil, let openSettings {
+                        Button("Open Settings", action: openSettings).buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
             #if os(macOS)
             // AppKit hosts this panel outside a SwiftUI scene.
             .task(id: activation) { await refresh() }

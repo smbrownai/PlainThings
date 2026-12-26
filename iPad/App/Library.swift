@@ -6,7 +6,7 @@ typealias AppModel = Library
 
 @Observable @MainActor
 final class Library {
-  let keys = SystemLibraryKeys()
+  let keys: any LibraryKeyProvider
   let sessions = EditorSessions()
   let drive: DriveController
   var panel: Panel?
@@ -46,7 +46,8 @@ final class Library {
   var current: NoteBuffer? { notes.first { $0.id == selection } }
   @ObservationIgnored private var pending: [UUID: Task<Void, Never>] = [:]
 
-  init(testID: UUID? = nil) {
+  init(testID: UUID? = nil, keys: any LibraryKeyProvider = SystemLibraryKeys()) {
+    self.keys = keys
     var root = URL.applicationSupportDirectory.appending(path: "PlainThings")
     var preferences = UserDefaults.standard
     #if DEBUG
@@ -94,10 +95,8 @@ final class Library {
         result = try await store.load()
       }
       header = try await store.protectionStatus()
-      if let active = header, active.retiringKeyIDs != nil {
-        do { try await retireKeys(active) } catch {
-          notice = "Old device keys could not be removed. Unlock again to retry."
-        }
+      if await store.pendingRotationCopy() != nil {
+        notice = "An interrupted rotation left a separate encrypted copy that may still be accessible with the old key."
       }
       do { history = try await store.versionHistoryState() } catch {
         history = .init()
@@ -161,12 +160,16 @@ final class Library {
       throw error
     }
     header = try await store.protectionStatus()
-    try await retireKeys(new)
+    // The new protector has committed. A cleanup error must not strand a valid recovery.
+    if old.retiringKeyIDs == nil {
+      do { try await retireKeys(new) }
+      catch { notice = "Previous key cleanup is pending. You can continue using your buffers. See Settings → Storage." }
+    }
   }
 
   func checkKeyCleanup() throws {
     if header?.retiringKeyIDs != nil {
-      throw PlainError("Protection incomplete. Lock and unlock to retry key cleanup.")
+      throw PlainError("Retry key cleanup or rotate the encryption key in Settings → Storage.")
     }
   }
 
@@ -184,6 +187,54 @@ final class Library {
       try keys.remove(retired)
     }
     header = try await store.finishRetirement()
+  }
+
+  func retryKeyCleanup() async throws {
+    guard ready, !locked, !closing, !backgrounded, let active = header,
+          active.retiringKeyIDs != nil, try await store.protectionStatus() == active else { return }
+    try Task.checkCancellation()
+    try await retireKeys(active)
+  }
+
+  func rotateLibraryKey(recoveryText: String) async throws {
+    guard ready, !locked, !closing, !backgrounded, dirty.isEmpty, unsaved == nil,
+          let current = header, current.mode == .encrypted else {
+      throw PlainError("Unlock the library and save pending edits before rotating its key.")
+    }
+    let session = generation
+    defer { keys.cancel() }
+    let recovery = try LibraryRecoveryKey(text: recoveryText)
+    let existing = try recovery.unwrap(current)
+    guard try await keys.read(current) == existing else {
+      throw PlainError("The current device key could not be verified.")
+    }
+    try Task.checkCancellation()
+    guard session == generation, !closing, !backgrounded else { throw CancellationError() }
+    let key = SymmetricKey(size: .bits256)
+    var proposed = LibraryProtection(libraryID: current.libraryID,
+      recoveryWrappedKey: try recovery.wrap(key, libraryID: current.libraryID))
+    proposed.version = current.version
+    let replacement = try await keys.prepare(key: key, protection: proposed,
+      requireAuthentication: current.requiresAuthentication)
+    let leftover: URL?
+    do {
+      try Task.checkCancellation()
+      guard try recovery.unwrap(replacement) == key, try await keys.read(replacement) == key else {
+        throw PlainError("The replacement key could not be verified.")
+      }
+      try Task.checkCancellation()
+      guard session == generation, !closing, !backgrounded, dirty.isEmpty else { throw CancellationError() }
+      leftover = try await store.rotateKey(from: current, to: replacement, key: key)
+    } catch {
+      try await removeUncommittedKey(replacement)
+      throw error
+    }
+    header = replacement
+    notice = leftover == nil
+      ? "Encryption key rotated. Your recovery key still works. Earlier backups retain their original protection."
+      : "Key rotated, but a separate encrypted copy remains accessible with the previous key."
+    do { history = try await store.versionHistoryState() }
+    catch { notice = (notice ?? "") + " Could not refresh version history." }
   }
 
   func encrypt(_ recovery: LibraryRecoveryKey, authenticate: Bool) async throws {

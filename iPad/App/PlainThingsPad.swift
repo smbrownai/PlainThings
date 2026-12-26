@@ -127,47 +127,49 @@ struct Workspace: View {
   var body: some View {
     @Bindable var library = library
     NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
-      if let page = library.settings {
-        SettingsSidebar(library: library, page: page)
-          .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 440)
-      } else {
-        let visible = search.isEmpty ? library.notes : library.notes.filter { matches.contains($0.id) }
-        let rows = sidebarOrder.rows(visible, pins: library.pins, grouped: grouped)
-        List(selection: $library.selection) {
-          Toggle("Group by Hashtag", isOn: $grouped)
-          TagFilterSuggestions(search: $search, notes: library.notes)
-          if !rows.pinned.isEmpty {
-            Section("Pinned") {
-              ForEach(rows.pinned) { note in
-                NavigationLink(value: note.id) { sidebarLabel(note, pinned: true) }
-                  .contextMenu { Button("Unpin") { library.togglePin(note.id) } }
+      Group {
+        if let page = library.settings {
+          SettingsSidebar(library: library, page: page)
+        } else {
+          let visible = search.isEmpty ? library.notes : library.notes.filter { matches.contains($0.id) }
+          let rows = sidebarOrder.rows(visible, pins: library.pins, grouped: grouped)
+          List(selection: $library.selection) {
+            Toggle("Group by Hashtag", isOn: $grouped)
+            TagFilterSuggestions(search: $search, notes: library.notes)
+            if !rows.pinned.isEmpty {
+              Section("Pinned") {
+                ForEach(rows.pinned) { note in
+                  NavigationLink(value: note.id) { sidebarLabel(note, pinned: true) }
+                    .contextMenu { Button("Unpin") { library.togglePin(note.id) } }
+                }
               }
             }
-          }
-          if grouped {
-            ForEach(BufferHashtags.groups(in: rows.others)) { group in
-              TagSidebarSection(title: group.title) {
-                ForEach(group.notes) { note in
+            if grouped {
+              ForEach(BufferHashtags.groups(in: rows.others)) { group in
+                TagSidebarSection(title: group.title) {
+                  ForEach(group.notes) { note in
+                    NavigationLink(value: note.id) { sidebarLabel(note, pinned: false) }
+                  }
+                }
+              }
+            } else {
+              Section("Buffers") {
+                ForEach(rows.others) { note in
                   NavigationLink(value: note.id) { sidebarLabel(note, pinned: false) }
                 }
               }
             }
-          } else {
-            Section("Buffers") {
-              ForEach(rows.others) { note in
-                NavigationLink(value: note.id) { sidebarLabel(note, pinned: false) }
-              }
-            }
+          }
+          .bufferSearch(library, query: $search, matches: $matches)
+          .searchable(text: $search, prompt: "Search buffers")
+          .onChange(of: library.selection) { _, id in if id != nil && BufferFilter(search).tags.isEmpty { search = "" } }
+          .navigationTitle("Plain Things")
+          .toolbar {
+            Button("Settings", systemImage: "gearshape") { library.openSettings() }
           }
         }
-        .bufferSearch(library, query: $search, matches: $matches)
-        .searchable(text: $search, prompt: "Search buffers")
-        .onChange(of: library.selection) { _, id in if id != nil && BufferFilter(search).tags.isEmpty { search = "" } }
-        .navigationTitle("Plain Things")
-        .toolbar {
-          Button("Settings", systemImage: "gearshape") { library.openSettings() }
-        }
       }
+      .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 440)
     } detail: {
       if let note = library.current {
         PadEditor(
@@ -181,8 +183,8 @@ struct Workspace: View {
         }
         .id(note.id)
         .safeAreaInset(edge: .top, spacing: 0) {
-          VStack(alignment: .leading, spacing: 6) {
-            if showPins && !library.pins.isEmpty { QuickAccess(library: library) }
+          VStack(alignment: .leading, spacing: 0) {
+            if showPins { QuickAccess(library: library) }
             HStack {
               Text(note.title).font(.headline).lineLimit(1)
                 .accessibilityIdentifier("activeBufferTitle")
@@ -208,7 +210,7 @@ struct Workspace: View {
               .pickerStyle(.menu)
               .accessibilityIdentifier("languagePicker")
               .labelsHidden()
-            }.padding(.horizontal).padding(.vertical, 4)
+            }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 2)
           }
         }
         .navigationBarTitleDisplayMode(.inline)

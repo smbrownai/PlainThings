@@ -136,6 +136,43 @@ struct VersionArchive {
         guard type == "blob" else { throw PlainError("Invalid saved-version content.") }
         return try open(VersionContent.self, bytes, path: "content/\(version.bufferID.uuidString)")
     }
+    // Git object IDs change with ciphertext. Preserve logical IDs and rebuild each
+    // branch oldest first, including paused history and versions of deleted notes.
+    func rotate(into target: VersionArchive) throws {
+        let policy = try settings()
+        try target.configure(policy)
+        guard try target.settings() == policy else { throw PlainError("History settings verification failed.") }
+        for buffer in try git.buffers() {
+            var parent: String?
+            var contents = [String: String]()
+            var expected = [SavedVersion]()
+            for var record in try versions(buffer).reversed() {
+                try Task.checkCancellation()
+                if let existing = contents[record.contentObjectID] {
+                    record.contentObjectID = existing
+                } else {
+                    let body = try readContent(record)
+                    let sealed = try target.seal(body, path: "content/\(buffer.uuidString)")
+                    let oid = try target.git.object("blob", sealed)
+                    contents[record.contentObjectID] = oid
+                    record.contentObjectID = oid
+                    guard try target.readContent(record) == body else {
+                        throw PlainError("Saved version verification failed.")
+                    }
+                }
+                let path = "\(buffer.uuidString)/\(record.id.uuidString)"
+                let oid = try target.git.object("blob", target.seal(record, path: path))
+                let tree = try target.git.tree(["content": record.contentObjectID, record.id.uuidString + ".enc": oid])
+                parent = try target.git.commit(tree: tree, parent: parent, date: record.date)
+                expected.append(record)
+            }
+            try target.git.advance(buffer, to: parent)
+            guard try target.versions(buffer).elementsEqual(expected.reversed()) else {
+                throw PlainError("Version history verification failed.")
+            }
+        }
+    }
+
     @discardableResult func checkpoint(
         _ note: NoteBuffer, label: String? = nil, reason: VersionReason, now: Date = Date()
     ) throws -> SavedVersion? {

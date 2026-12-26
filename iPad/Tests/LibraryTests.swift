@@ -1,9 +1,41 @@
+import CryptoKit
 import Observation
 import PlainThingsCore
 import XCTest
 import UIKit
 
 @testable import PlainThingsPad
+
+@MainActor private final class RotationKeys: LibraryKeyProvider {
+  var authenticationAvailable = true
+  var denyRemoval = true
+  var denyAuthentication = false
+  var entries: [UUID: SymmetricKey] = [:]
+  var attempts = 0
+  func cancel() {}
+  func prepare(key: SymmetricKey, protection: LibraryProtection, requireAuthentication: Bool) async throws -> LibraryProtection {
+    var value = protection
+    value.keyID = UUID()
+    value.requiresAuthentication = requireAuthentication
+    value.keyWrappingPublicKey = requireAuthentication ? Data([1]) : nil
+    value.wrappedLibraryKey = requireAuthentication ? Data([2]) : nil
+    try value.authenticate(with: key)
+    entries[value.keyID] = key
+    return value
+  }
+  func read(_ protection: LibraryProtection) async throws -> SymmetricKey {
+    guard !(denyAuthentication && protection.requiresAuthentication), let key = entries[protection.keyID] else {
+      throw PlainError("Device authentication denied")
+    }
+    try protection.validate(with: key)
+    return key
+  }
+  func remove(_ protection: LibraryProtection) throws {
+    attempts += 1
+    if denyRemoval { throw PlainError("Synthetic cleanup failure") }
+    entries[protection.keyID] = nil
+  }
+}
 
 @MainActor final class LibraryTests: XCTestCase {
   func testSearchRevisionTracksSearchableEdits() async throws {
@@ -265,6 +297,83 @@ import UIKit
     XCTAssertEqual(view.contentOffset.x, 0)
     XCTAssertEqual(view.selectedRange, range)
     XCTAssertEqual(view.text, text)
+  }
+
+  func testRotationWithFailedRetirement() async throws {
+    let keys = RotationKeys()
+    let library = Library(testID: UUID(), keys: keys)
+    await library.open()
+    let id = try XCTUnwrap(library.selection)
+    library.edit(id, content: true) { $0.text = "saved text" }
+    await library.flush()
+    let recovery = LibraryRecoveryKey()
+    try await library.encrypt(recovery, authenticate: true)
+    let first = try XCTUnwrap(library.header)
+    let old = try XCTUnwrap(keys.entries[first.keyID])
+    try await library.store.configureVersionHistory(.init(enabled: true))
+    let saved = try await library.store.checkpoint(XCTUnwrap(library.current), label: "Before", reason: .saved)
+    library.edit(id, content: true) { $0.text = "live text" }
+    await library.lock()
+    await library.open(recovery: recovery.text)
+    XCTAssertTrue(library.ready)
+    XCTAssertEqual(library.header?.retiringKeyIDs, [first.keyID])
+    await library.lock()
+    keys.denyAuthentication = true
+    await library.open(unlock: true)
+    XCTAssertTrue(library.locked)
+    XCTAssertTrue(library.notes.isEmpty)
+    keys.denyAuthentication = false
+    await library.open(unlock: true)
+    XCTAssertEqual(library.current?.text, "live text")
+    XCTAssertEqual(keys.attempts, 1)
+    do {
+      try await library.rotateLibraryKey(recoveryText: LibraryRecoveryKey().text)
+      XCTFail("Accepted wrong recovery key")
+    } catch {}
+    XCTAssertEqual(keys.entries.count, 2)
+    library.run { try await library.rotateLibraryKey(recoveryText: recovery.text) }
+    await library.work?.value
+    let rotated = try XCTUnwrap(library.header)
+    XCTAssertNil(rotated.retiringKeyIDs, library.notice ?? "")
+    XCTAssertTrue(rotated.requiresAuthentication)
+    XCTAssertEqual(keys.attempts, 1)
+    XCTAssertEqual(keys.entries[first.keyID], old)
+    let fresh = try recovery.unwrap(rotated)
+    XCTAssertNotEqual(old, fresh)
+    XCTAssertThrowsError(try rotated.validate(with: old))
+    let path = "Buffers/\(id.uuidString).json"
+    let bytes = try Data(contentsOf: library.store.root.appending(path: path))
+    XCTAssertThrowsError(try LibraryCipher.open(bytes, key: old, libraryID: first.libraryID, path: path))
+    await library.lock()
+    await library.open(unlock: true)
+    XCTAssertEqual(library.current?.text, "live text")
+    let versions = try await library.store.versions(id)
+    let record = try XCTUnwrap(versions.first { $0.id == saved?.id })
+    let content = try await library.store.versionContent(record)
+    XCTAssertEqual(content.text, "saved text")
+    await library.lock()
+    await library.open(recovery: recovery.text)
+    XCTAssertEqual(library.current?.text, "live text")
+  }
+
+  func testExplicitCleanupRetry() async throws {
+    let keys = RotationKeys()
+    let library = Library(testID: UUID(), keys: keys)
+    await library.open()
+    await library.flush()
+    let recovery = LibraryRecoveryKey()
+    try await library.encrypt(recovery, authenticate: false)
+    await library.lock()
+    await library.open(recovery: recovery.text)
+    await library.lock()
+    await library.open(recovery: recovery.text)
+    XCTAssertEqual(library.header?.retiringKeyIDs?.count, 2)
+    XCTAssertEqual(keys.attempts, 1)
+    keys.denyRemoval = false
+    try await library.retryKeyCleanup()
+    XCTAssertNil(library.header?.retiringKeyIDs)
+    XCTAssertEqual(keys.entries.count, 1)
+    XCTAssertTrue(library.ready)
   }
 
   func testEncryptedLifecycle() async throws {

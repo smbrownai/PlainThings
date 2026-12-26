@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct LibraryStorageControls: View {
     @Bindable var model: AppModel
     @State private var confirmDisable = false
+    @State private var rotating = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Buffer protection").font(.headline)
@@ -13,16 +14,25 @@ struct LibraryStorageControls: View {
                     if enabled { Task { await model.prepareEncryption() } } else { confirmDisable = true }
                 })).labelsHidden().toggleStyle(.switch).disabled(model.securityBusy)
                     .accessibilityIdentifier("storage.encrypt")
-                    .disabled(model.versionState.exists || model.versionBusy)
+                    .disabled(model.versionState.exists || model.versionBusy || model.protection?.retiringKeyIDs != nil)
             }
             if let protection = model.protection {
                 SettingsRow("Require authentication") {
                     Toggle("Require authentication", isOn: Binding(get: { protection.requiresAuthentication }, set: { enabled in
                         Task { await model.changeAuthentication(enabled) }
                     })).labelsHidden().toggleStyle(.switch).disabled(model.securityBusy)
+                        .disabled(protection.retiringKeyIDs != nil)
                         .accessibilityIdentifier("storage.authentication")
                 }
-                if protection.retiringKeyIDs != nil { Text("Protection incomplete. Lock and unlock to retry key cleanup.").foregroundStyle(.red) }
+                if protection.retiringKeyIDs != nil {
+                    Text("An older Keychain entry may still protect a copy of your library key under its previous settings. You can use your buffers. Rotate the encryption key to keep these entries in place and change protection settings again.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button("Retry Removing Previous Keys") { Task { await model.retryKeyCleanup() } }
+                        .disabled(model.securityBusy)
+                }
+                Button("Rotate Encryption Key…") { rotating = true }
+                    .disabled(model.securityBusy || model.versionBusy || !model.canEdit)
+                    .sheet(isPresented: $rotating) { RotationView(model: model) }
                 Text(protection.requiresAuthentication
                      ? "Authentication is required at launch and after Lock Buffers, sleep, screen lock or switching users. Use your Mac password, Touch ID or another method supported by macOS."
                      : "Authentication is off. Buffers reopen automatically after launch, wake or returning to your unlocked session. Lock Buffers can be opened without an authentication prompt.")
@@ -42,6 +52,32 @@ struct LibraryStorageControls: View {
             Button(model.protection?.requiresAuthentication == true ? "Authenticate and Decrypt Buffers" : "Decrypt Buffers", role: .destructive) { Task { await model.disableEncryption() } }
             Button("Cancel", role: .cancel) {}
         } message: { Text(model.protection?.requiresAuthentication == true ? "Managed buffer files will become readable on disk. Existing data is preserved; authentication is required before conversion." : "Managed buffer files will become readable on disk. Existing data is preserved; no authentication prompt is required while Require authentication is off.") }
+    }
+}
+
+private struct RotationView: View {
+    @Bindable var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var recovery = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Rotate encryption key").font(.title2.bold())
+            Text("Enter your current recovery key. Plain Things will keep it and your authentication setting, then re-encrypt buffers, previous saves, Recently Deleted, Recovery and version history with a new library key.")
+            Text("You’ll need space for a second encrypted copy during rotation. Old Keychain entries will stay in place. They may still unlock earlier backups.")
+            SecureField("Current recovery key (PT1-…)", text: $recovery)
+                .textFieldStyle(.roundedBorder).privacySensitive()
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Rotate Key") {
+                    let value = recovery
+                    recovery = ""
+                    dismiss()
+                    Task { await model.rotateLibraryKey(recoveryText: value) }
+                }.disabled(recovery.isEmpty || model.securityBusy)
+            }
+        }.padding(24).frame(width: 490).fixedSize(horizontal: false, vertical: true)
+            .onDisappear { recovery = "" }
     }
 }
 

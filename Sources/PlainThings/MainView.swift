@@ -76,13 +76,9 @@ struct MainView: View {
                             Menu {
                                 BufferContextActions(model: model, buffer: buffer)
                             } label: { Text(buffer.title).font(.headline).lineLimit(1) }
-                            .menuStyle(.borderlessButton).frame(maxWidth: 260, alignment: .leading)
+                            .menuStyle(.borderlessButton).frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                             .accessibilityLabel("Actions for \(buffer.title)")
                             .contextMenu { BufferContextActions(model: model, buffer: buffer) }
-                            if !model.isPinned(buffer.id) {
-                                Text("Not pinned").font(.caption).foregroundStyle(colors.secondary)
-                                    .help("Use the buffer menu to pin it to Quick Access.")
-                            }
                             BufferTagControls(note: buffer, notes: model.buffers) { tags in
                                 model.mutate(buffer.id) { $0.setHashtags(tags) }
                             } filter: { tag in
@@ -94,7 +90,7 @@ struct MainView: View {
                                 ForEach(Language.allCases) { Text($0.rawValue).tag($0) }
                             }.labelsHidden().frame(width: 125).accessibilityLabel("Buffer language")
                             if buffer.language == .json { Button("Format JSON") { model.formatJSON() }.controlSize(.small) }
-                        }.padding(.horizontal, 20).padding(.vertical, 10)
+                        }.controlSize(.small).padding(.horizontal, 16).padding(.vertical, 5)
                         WorkspaceDivider()
                         HStack(spacing: 0) {
                             GeometryReader { pane in
@@ -272,15 +268,37 @@ struct RenameView: View {
 
 struct BufferSwitcher: View {
     var model: AppModel
+    var addingToQuickAccess = false
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
     private var matches: [NoteBuffer] { model.buffers.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) } }
     var body: some View {
         VStack(alignment: .leading) {
-            TextField("Switch to buffer…", text: $query).textFieldStyle(.roundedBorder).onSubmit { if let note = matches.first { model.select(note.id); dismiss() } }
-            List(matches) { note in Button { model.select(note.id); dismiss() } label: { HStack { Text(note.title); Spacer(); Text(note.language.rawValue).foregroundStyle(.secondary) } }.buttonStyle(.plain) }
-            HStack { Text("Return opens the first match").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+            if addingToQuickAccess { Text("Add to Quick Access").font(.headline) }
+            TextField(addingToQuickAccess ? "Find a buffer to add…" : "Switch to buffer…", text: $query)
+                .textFieldStyle(.roundedBorder).onSubmit { if let note = matches.first { choose(note) } }
+            List(matches) { note in
+                Button { choose(note) } label: {
+                    HStack {
+                        Text(note.title)
+                        Spacer()
+                        if addingToQuickAccess && model.isPinned(note.id) {
+                            Label("Already added", systemImage: "checkmark").foregroundStyle(.secondary)
+                        } else { Text(note.language.rawValue).foregroundStyle(.secondary) }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            HStack {
+                Text(addingToQuickAccess ? "Return adds the first match" : "Return opens the first match").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
         }.padding(20).frame(width: 450, height: 350)
+    }
+    private func choose(_ note: NoteBuffer) {
+        if addingToQuickAccess { model.pin(note.id) }
+        else { model.select(note.id) }
+        dismiss()
     }
 }
 
@@ -325,48 +343,16 @@ struct AIPanel: View {
     private var colors: WorkspaceColors { WorkspaceColors(theme: .saved(appearance), highContrast: contrast == .increased) }
     @State private var context = AppModel.SendContext.none
     @State private var clear = false
+    @State private var showingContextDetails = false
+    @State private var refreshingModels = false
+    @State private var modelRefreshStatus: String?
     var body: some View {
-        GeometryReader { geometry in
-            if geometry.size.height < 600 {
-                ScrollView { panel(compact: true) }
-            } else { panel(compact: false) }
-        }
-    }
-    private func panel(compact: Bool) -> some View {
         VStack(spacing: 12) {
             HStack {
-                Text("AI Assistance").font(.headline); Spacer()
-                Button { model.showAI = false } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Close AI panel")
-            }
-            Picker("Provider", selection: $model.provider) {
-                ForEach(Provider.allCases) { Text($0 == .apple ? "Apple — On Device" : $0.rawValue).tag($0) }
-            }.pickerStyle(.menu)
-            switch model.provider.authentication(useChatGPTPlan: model.usesChatGPTPlan) {
-            case .apiKey:
-                AssistantModelStatus(provider: model.provider, model: model.modelName(model.provider))
-                    .id(model.provider)
-                    .font(.caption).foregroundStyle(colors.sidebarSecondary)
-            case .chatGPTPlan:
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Using ChatGPT plan").font(.caption.weight(.medium))
-                    if let account = model.chatGPT.selected {
-                        Text(account.label).font(.caption2).foregroundStyle(colors.sidebarSecondary)
-                        Text(model.chatGPT.model).font(.caption).textSelection(.enabled)
-                        Link("Manage usage", destination: URL(string: "https://chatgpt.com/settings/usage")!).font(.caption)
-                    } else {
-                        Text("Sign in through Settings → Connections").font(.caption)
-                    }
-                }
-            case .onDevice:
-                Text(model.appleStatus.modelName).font(.caption).foregroundStyle(colors.sidebarSecondary)
-            }
-
-            if model.provider == .apple {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(model.appleStatus.detail).font(.caption).foregroundStyle(colors.sidebarSecondary)
-                    if model.appleStatus.available { Text("\(model.appleStatus.contextTokens.formatted()) token context · No API key · No cloud fallback").font(.caption2).foregroundStyle(colors.sidebarSecondary) }
-                    Button("Recheck availability") { model.refreshAppleStatus() }.font(.caption)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                Text("AI Assistance").font(.headline)
+                Spacer()
+                Button { model.showAI = false } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Close AI panel")
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -395,33 +381,23 @@ struct AIPanel: View {
                                 }.padding(12).background(message.role == "user" ? Color.accentColor.opacity(0.07) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10)).id(message.id)
                             }
                         }
+                        if model.current?.messages.contains(where: { $0.provider == model.provider }) != true {
+                            Text("Ask about your writing or code.")
+                                .font(.callout).foregroundStyle(colors.sidebarSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12)
+                        }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                }.frame(height: compact ? 180 : nil).onChange(of: model.current?.messages.last?.text) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: model.current?.messages.last?.text) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            Divider()
-            Picker("Send context", selection: $context) {
-                Text("None").tag(AppModel.SendContext.none); Text("Selection").tag(AppModel.SendContext.selection).disabled(!hasSelection)
-                Text("Current Block").tag(AppModel.SendContext.block)
-                Text("Current Buffer").tag(AppModel.SendContext.current)
-            }
-            Text(context == .none ? (model.provider == .apple ? "Uses your prompt and Apple conversation on this Mac." : "Sends your prompt and prior conversation, including earlier quoted text, to the selected account even after switching accounts.") : "\(model.provider == .apple ? "Uses locally" : "Sends") \(context.rawValue.lowercased()) from “\(model.current?.title ?? "")” plus this provider’s conversation, including earlier quoted text across account changes.")
-                .font(.caption2).foregroundStyle(colors.sidebarSecondary).frame(maxWidth: .infinity, alignment: .leading)
-            TextEditor(text: $model.aiPrompt).font(.body).frame(height: 75).scrollContentBackground(.hidden).padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("AI prompt")
-            HStack {
-                Button("Clear History…") { clear = true }
-                    .disabled(model.current?.messages.isEmpty != false)
-                Spacer()
-                if model.activeRequest != nil { Button("Stop") { model.stopAI() } }
-                else { Button("Send") { model.send(prompt: model.aiPrompt, context: context); if model.error == nil && model.provider.authentication(useChatGPTPlan: model.usesChatGPTPlan) == .apiKey { model.aiPrompt = "" } }.buttonStyle(.borderedProminent).disabled(model.aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.current == nil || appleUnavailable) }
-            }
-            if model.activeRequest != nil, model.requestBuffer != model.selectedID { Text("Generating in another buffer").font(.caption).foregroundStyle(colors.sidebarSecondary) }
-            if model.activeRequest != nil, model.requestProvider == .apple {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Preparing or generating on this Mac…").font(.caption).foregroundStyle(colors.sidebarSecondary) }
-            }
+            composer
         }.foregroundStyle(colors.sidebarText).padding(14).background(Color(nsColor: colors.sidebar))
             .task { if model.provider == .apple { model.refreshAppleStatus() } }
-            .onChange(of: model.provider) { _, provider in if provider == .apple { model.refreshAppleStatus() } }
+            .onChange(of: model.provider) { _, provider in
+                modelRefreshStatus = nil
+                if provider == .apple { model.refreshAppleStatus() }
+            }
+            .onChange(of: model.chatGPT.vault.selectedID) { _, _ in modelRefreshStatus = nil }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in if model.provider == .apple { model.refreshAppleStatus() } }
             .onChange(of: hasSelection) { _, selected in if !selected && context == .selection { context = .none } }
             .onChange(of: model.selectedID) { _, _ in if !hasSelection && context == .selection { context = .none } }
@@ -430,6 +406,202 @@ struct AIPanel: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text("This stops generation and removes local history for all providers, including recovery copies. Cloud provider records are unaffected.") }
     }
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach([AppModel.SendContext.none, .selection, .block, .current], id: \.self) { item in
+                        Button { context = item } label: {
+                            if context == item { Label(item.rawValue, systemImage: "checkmark") }
+                            else { Text(item.rawValue) }
+                        }.disabled(item == .selection && !hasSelection)
+                    }
+                } label: { Text("Send Context: \(context.rawValue)") }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Send Context: \(context.rawValue)")
+                Spacer(minLength: 0)
+                Button { showingContextDetails = true } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.plain).accessibilityLabel("What will be sent")
+                    .popover(isPresented: $showingContextDetails) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("What will be sent").font(.headline)
+                            Text(contextDetails).fixedSize(horizontal: false, vertical: true)
+                            if model.usesChatGPTPlan, model.provider == .openAI, let account = model.chatGPT.selected {
+                                Text("Account: \(account.label)").font(.caption)
+                            }
+                        }.padding(16).frame(width: 280)
+                    }
+            }.font(.caption)
+            if context != .none, let note = model.current {
+                HStack(spacing: 5) {
+                    Image(systemName: "doc.text")
+                    Text(note.title).lineLimit(1).truncationMode(.middle)
+                    Button { context = .none } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Remove buffer context")
+                }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+            }
+            TextEditor(text: $model.aiPrompt).font(.body).frame(height: 68)
+                .scrollContentBackground(.hidden)
+                .overlay(alignment: .topLeading) {
+                    if model.aiPrompt.isEmpty {
+                        Text("Ask about your writing or code…").foregroundStyle(colors.sidebarSecondary)
+                            .padding(.leading, 5).padding(.top, 1).allowsHitTesting(false)
+                    }
+                }.accessibilityLabel("AI prompt")
+            HStack(spacing: 6) {
+                Picker("Service", selection: $model.provider) {
+                    ForEach(Provider.allCases) { provider in
+                        Text(provider == .apple ? "Apple" : provider.rawValue).tag(provider)
+                    }
+                }.labelsHidden().pickerStyle(.menu).fixedSize()
+                    .accessibilityLabel("AI service").disabled(model.activeRequest != nil)
+                modelControl.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Menu {
+                    Button("AI Settings…") { model.openSettings(.connections) }
+                    Button("Clear History…", role: .destructive) { clear = true }
+                        .disabled(model.current?.messages.isEmpty != false)
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("AI actions")
+                if model.activeRequest != nil {
+                    Button { model.stopAI() } label: { Image(systemName: "stop.fill").frame(width: 22, height: 22) }
+                        .accessibilityLabel("Stop generating").help("Stop generating")
+                } else {
+                    Button {
+                        model.send(prompt: model.aiPrompt, context: context)
+                        if model.error == nil && model.provider.authentication(useChatGPTPlan: model.usesChatGPTPlan) == .apiKey { model.aiPrompt = "" }
+                    } label: { Image(systemName: "arrow.up").frame(width: 22, height: 22) }
+                    .buttonStyle(.borderedProminent).accessibilityLabel("Send prompt").help("Send prompt")
+                    .disabled(model.aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.current == nil || appleUnavailable)
+                }
+            }.controlSize(.small)
+            connectionStatus
+            if model.provider == .openAI && model.usesChatGPTPlan {
+                if refreshingModels {
+                    Label("Refreshing models…", systemImage: "arrow.clockwise").font(.caption2)
+                } else if let modelRefreshStatus {
+                    Text(modelRefreshStatus).font(.caption2).foregroundStyle(colors.sidebarSecondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+            if model.activeRequest != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(model.requestBuffer != model.selectedID ? "Generating in another buffer" : model.requestProvider == .apple ? "Generating on this Mac…" : "Generating…")
+                        .font(.caption).foregroundStyle(colors.sidebarSecondary)
+                }
+            }
+        }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).stroke(colors.sidebarSecondary.opacity(0.2)) }
+    }
+
+    @ViewBuilder private var modelControl: some View {
+        switch model.provider.authentication(useChatGPTPlan: model.usesChatGPTPlan) {
+        case .onDevice:
+            Text(model.appleStatus.modelName).font(.caption).lineLimit(1).help(model.appleStatus.modelName)
+        case .chatGPTPlan:
+            Menu {
+                ForEach(model.chatGPT.models) { item in
+                    Button {
+                        model.chatGPT.chooseModel(item.slug)
+                        modelRefreshStatus = nil
+                    } label: {
+                        if model.chatGPT.model == item.slug { Label(item.displayName, systemImage: "checkmark") }
+                        else { Text(item.displayName) }
+                    }
+                }
+                Divider()
+                Button("Refresh Models") { refreshPlanModels() }
+                    .disabled(model.chatGPT.busy || refreshingModels || model.chatGPT.selected?.canUsePlan != true || model.chatGPT.selected?.accessToken.isEmpty != false)
+            } label: { Text(model.chatGPT.model.isEmpty ? "Choose model" : model.chatGPT.model).lineLimit(1).truncationMode(.middle) }
+            .menuStyle(.borderlessButton).disabled(model.activeRequest != nil || model.chatGPT.busy || refreshingModels)
+                .accessibilityLabel("AI model").help(model.chatGPT.model)
+        case .apiKey:
+            ComposerModelControl(provider: model.provider).id(model.provider).disabled(model.activeRequest != nil)
+        }
+    }
+
+    private func refreshPlanModels() {
+        guard !model.chatGPT.busy, !refreshingModels else { return }
+        refreshingModels = true
+        modelRefreshStatus = nil
+        let accountID = model.chatGPT.vault.selectedID
+        Task { @MainActor in
+            await model.chatGPT.refreshModels()
+            refreshingModels = false
+            if model.provider == .openAI, model.chatGPT.vault.selectedID == accountID {
+                modelRefreshStatus = model.chatGPT.status
+            }
+        }
+    }
+
+    @ViewBuilder private var connectionStatus: some View {
+        switch model.provider.authentication(useChatGPTPlan: model.usesChatGPTPlan) {
+        case .apiKey:
+            HStack {
+                AssistantModelStatus(provider: model.provider, model: model.modelName(model.provider), statusOnly: true,
+                                     openSettings: { model.openSettings(.connections) })
+                    .id(model.provider)
+            }.font(.caption2).foregroundStyle(colors.sidebarSecondary)
+        case .chatGPTPlan:
+            if model.chatGPT.selected?.canUsePlan != true || model.chatGPT.selected?.accessToken.isEmpty != false {
+                statusLink("ChatGPT plan sign-in required")
+            }
+        case .onDevice:
+            if appleUnavailable { statusLink("Apple AI unavailable on this Mac") }
+        }
+    }
+
+    private func statusLink(_ title: String) -> some View {
+        HStack {
+            Text(title).font(.caption2)
+            Spacer(minLength: 0)
+            Button("Open Settings") { model.openSettings(.connections) }.font(.caption2).buttonStyle(.borderless)
+        }.foregroundStyle(colors.sidebarSecondary)
+    }
+
+    private var contextDetails: String {
+        let local = model.provider == .apple
+        let included = context == .none ? "your prompt" : "your prompt and \(context.rawValue.lowercased()) from “\(model.current?.title ?? "")”"
+        return "\(local ? "Uses locally" : "Sends") \(included), plus this service’s conversation for this buffer. Earlier quoted text remains in that conversation, including after account changes.\(local ? " Nothing is sent to a cloud service." : " The selected account is used only when you send a request.")"
+    }
+
     private var hasSelection: Bool { model.hasSelection }
     private var appleUnavailable: Bool { model.provider == .apple && !model.appleStatus.available }
+}
+
+/// Uses the same saved model ID as Connections; opening the control makes no network request.
+private struct ComposerModelControl: View {
+    @AppStorage private var modelID: String
+    @State private var editing = false
+    @State private var draft = ""
+    init(provider: Provider) {
+        _modelID = AppStorage(wrappedValue: provider.defaultModel, "model.\(provider.rawValue)")
+    }
+    var body: some View {
+        Button { draft = modelID; editing = true } label: {
+            HStack(spacing: 3) {
+                Text(modelID.isEmpty ? "Choose model" : modelID).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 8))
+            }
+        }.buttonStyle(.plain).font(.caption).accessibilityLabel("AI model").help(modelID)
+            .popover(isPresented: $editing) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Model").font(.headline)
+                    TextField("Model ID", text: $draft).onSubmit { save() }
+                    HStack {
+                        Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+                        Spacer()
+                        Button("Use Model") { save() }.keyboardShortcut(.defaultAction)
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }.padding(16).frame(width: 260)
+            }
+    }
+    private func save() {
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        modelID = value
+        editing = false
+    }
 }

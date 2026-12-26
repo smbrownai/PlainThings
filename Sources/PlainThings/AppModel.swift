@@ -603,7 +603,64 @@ extension AppModel {
                 try libraryKeys.remove(old)
             }
             protection=try await store.finishRetirement()
-        } catch {throw PlainError("Key protection is incomplete. Lock and unlock to retry removal of the previous key.")}
+        } catch {
+            throw PlainError("Key protection is incomplete because an older Keychain entry could not be removed. \(safeSecurityMessage(error)) You can still open your buffers. Cleanup can be retried in Settings → Storage.")
+        }
+    }
+    func rotateLibraryKey(recoveryText: String) async {
+        guard canEdit, !versionBusy, !locking, deleting == nil, !fileImportBusy, !gistPullBusy,
+              let current = protection, current.mode == .encrypted else {
+            securityStatus = "Wait for other library changes to finish before rotating the key."
+            return
+        }
+        securityBusy = true
+        let epoch = securityEpoch
+        stopAI()
+        cancelVersionScheduling()
+        libraryKeys.cancel()
+        defer { libraryKeys.cancel(); securityBusy = false; armHistory() }
+        do {
+            guard await flush(), epoch == securityEpoch else { throw PlainError("Save pending edits before rotating the key.") }
+            let recovery = try LibraryRecoveryKey(text: recoveryText)
+            let existing = try recovery.unwrap(current)
+            guard try await libraryKeys.read(current) == existing, epoch == securityEpoch else {
+                throw PlainError("The current key could not be verified.")
+            }
+            let key = SymmetricKey(size: .bits256)
+            var proposed = LibraryProtection(libraryID: current.libraryID,
+                recoveryWrappedKey: try recovery.wrap(key, libraryID: current.libraryID))
+            proposed.version = current.version
+            let replacement = try await libraryKeys.prepare(key: key, protection: proposed,
+                requireAuthentication: current.requiresAuthentication)
+            let leftover: URL?
+            do {
+                guard epoch == securityEpoch, try recovery.unwrap(replacement) == key,
+                      try await libraryKeys.read(replacement) == key, epoch == securityEpoch else {
+                    throw PlainError("Could not verify the replacement key.")
+                }
+                leftover = try await store.rotateKey(from: current, to: replacement, key: key)
+            } catch {
+                await removeUncommittedProtector(replacement)
+                throw error
+            }
+            protection = replacement
+            closeVersions()
+            await refreshVersionState()
+            securityStatus = "Key rotated. Your existing recovery key still works. Earlier backups retain their original protection."
+            if let leftover {
+                securityStatus += " The previous encrypted copy could not be removed and remains accessible with the old key at " + leftover.path
+            }
+        } catch { securityStatus = safeSecurityMessage(error) }
+    }
+
+    func retryKeyCleanup() async {
+        guard canEdit, protection?.retiringKeyIDs != nil else { return }
+        securityBusy = true
+        defer { securityBusy = false }
+        do {
+            try await finishKeyChange()
+            securityStatus = "Previous key cleanup completed."
+        } catch { securityStatus = safeSecurityMessage(error) }
     }
     func changeAuthentication(_ enabled: Bool) async {
         guard canEdit, let previous = protection, previous.retiringKeyIDs == nil else { return }
@@ -679,6 +736,7 @@ extension AppModel {
         libraryKeys.cancel()
         securityBusy = true; let epoch = securityEpoch
         defer { securityBusy = false; libraryKeys.cancel() }
+        var replacementCommitted = false
         do {
             let recovery = try LibraryRecoveryKey(text:text)
             let previous = try await store.recoveryCandidate(recovery), key = try recovery.unwrap(previous)
@@ -687,23 +745,39 @@ extension AppModel {
             guard epoch == securityEpoch && !isShielded else { try? libraryKeys.remove(replacement); return }
             do { try await store.replaceProtection(replacement, key: key, recovering: true) }
             catch { await removeUncommittedProtector(replacement); throw error }
-            try await reconcileUnlock(epoch:epoch, loaded:nil, message:"Recovery succeeded. Local key protection was restored; keep your recovery key safe.")
+            replacementCommitted = true
+            try await reconcileUnlock(epoch:epoch, loaded:nil, message:"Recovery succeeded. Keep your recovery key safe.",
+                                      retireNewlyReplacedKey: previous.retiringKeyIDs == nil)
         } catch {
             await store.lock(); if !unfinishedLock { discardDecryptedContent() }; isLocked = true
-            securityStatus = safeSecurityMessage(error)
+            securityStatus = (replacementCommitted ? "Your recovery key was accepted and a new local protector was saved. " : "") + safeSecurityMessage(error)
         }
     }
-    private func reconcileUnlock(epoch: UUID, loaded: LibraryLoad?, message: String) async throws {
+    private func reconcileUnlock(epoch: UUID, loaded: LibraryLoad?, message: String,
+                                 retireNewlyReplacedKey: Bool = false) async throws {
         protection = try await store.protectionStatus()
-        try await finishKeyChange()
+        guard !Task.isCancelled, epoch == securityEpoch, !isShielded else { throw CancellationError() }
+        // Only a fresh replacement attempts automatic cleanup. Existing pending entries
+        // stay recorded across unlocks until the user explicitly retries in Storage.
+        var status = message
+        if retireNewlyReplacedKey {
+            do { try await finishKeyChange() }
+            catch { status += " " + safeSecurityMessage(error) }
+        }
         guard !Task.isCancelled, epoch == securityEpoch, !isShielded else { throw CancellationError() }
         if !unfinishedLock { try await reloadLibrary(createScratch: lockedEdits == nil, loaded: loaded) }
         try await restoreLockedEdits()
         guard !Task.isCancelled, epoch == securityEpoch, !isShielded else { throw CancellationError() }
+        let pendingCopy = await store.pendingRotationCopy()
+        guard !Task.isCancelled, epoch == securityEpoch, !isShielded else { throw CancellationError() }
         lockedEdits = nil
         isLocked = false
         unfinishedLock = false
-        securityStatus = message
+        securityStatus = status
+        if let copy = pendingCopy {
+            securityStatus = "An interrupted rotation left a separate encrypted copy that may still be accessible with the old key at " + copy.path
+            error = securityStatus
+        }
         if versionState.settings.enabled {
             let pending = Set(defaults.stringArray(forKey: pendingHistoryKey) ?? [])
             if !pending.isEmpty {

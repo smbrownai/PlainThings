@@ -33,7 +33,8 @@ import CryptoKit
         try protection.validate(with:key);return key
     }
     var failRemoval = false
-    func remove(_ protection: LibraryProtection) throws { if failRemoval { throw PlainError("Injected deletion failure") }; entries[protection.keychainAccount]=nil }
+    var removalFailure = "Injected deletion failure"
+    func remove(_ protection: LibraryProtection) throws { if failRemoval { throw PlainError(removalFailure) }; entries[protection.keychainAccount]=nil }
     func cancel(){cancelled+=1}
 }
 private final class LibraryWriteFault: @unchecked Sendable {
@@ -235,17 +236,157 @@ private final class LibraryWriteFault: @unchecked Sendable {
 }
 
 extension LibrarySecurityTests {
-    func testInterruptedRetirementRetriesOnUnlock() async throws {
+    func testRotationRekeysHistoryAndAllCopiesWithPendingRetirement() async throws {
+        let (model, keys, root, _) = try await fixture()
+        let id = try XCTUnwrap(model.selectedID)
+        model.textChanged(id, text: "historical text")
+        let recovery = try await enable(model)
+        let first = try XCTUnwrap(model.protection)
+        let old = try XCTUnwrap(keys.entries[first.keychainAccount])
+        keys.failRemoval = true
+        await model.changeAuthentication(true)
+        await model.configureVersions(enabled: true)
+        let before = try XCTUnwrap(model.protection)
+        let previous = try await model.store.versions(id)
+        XCTAssertFalse(previous.isEmpty)
+        model.textChanged(id, text: "current text")
+        _ = await model.flush()
+        let deleted = NoteBuffer(title: "trash", text: "deleted text")
+        try await model.store.save(deleted)
+        _ = try await model.store.delete(deleted)
+        let path = "Recovery/example.damaged"
+        let backup = root.appendingPathComponent("Migration Backups/old/Assets/note.txt")
+        try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let originalBytes = Data("one-time import".utf8)
+        try originalBytes.write(to: backup)
+        try PrivateFiles.write(LibraryCipher.seal(Data("evidence".utf8), key: old, libraryID: first.libraryID, path: path),
+                               to: root.appendingPathComponent(path))
+        await model.rotateLibraryKey(recoveryText: recovery)
+        let after = try XCTUnwrap(model.protection)
+        XCTAssertNotEqual(before.keyID, after.keyID, model.securityStatus)
+        XCTAssertEqual(try Data(contentsOf: backup), originalBytes)
+        XCTAssertTrue(after.requiresAuthentication)
+        XCTAssertNil(after.retiringKeyIDs)
+        XCTAssertNotNil(keys.entries[first.keychainAccount])
+        XCTAssertNotNil(keys.entries[before.keychainAccount])
+        let fresh = try LibraryRecoveryKey(text: recovery).unwrap(after)
+        XCTAssertNotEqual(old, fresh)
+        for name in ["LibraryProtection.json", "LibraryProtection.json.previous"] {
+            let header = try JSONDecoder().decode(LibraryProtection.self, from: Data(contentsOf: root.appendingPathComponent(name)))
+            XCTAssertEqual(header, after)
+            XCTAssertThrowsError(try header.validate(with: old))
+        }
+        for folder in ["Buffers", "Recently Deleted", "Recovery"] {
+            let items = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+            XCTAssertFalse(items.isEmpty)
+            for file in items {
+                let bytes = try Data(contentsOf: file)
+                let relative = folder + "/" + file.lastPathComponent
+                XCTAssertThrowsError(try LibraryCipher.open(bytes, key: old, libraryID: after.libraryID, path: relative))
+                _ = try LibraryCipher.open(bytes, key: fresh, libraryID: after.libraryID, path: relative)
+            }
+        }
+        let second = BufferStore(root: root)
+        do { try await second.beginWriting(); XCTFail("Lease lost") } catch {}
+        await model.lockBuffers()
+        await model.unlockLibrary()
+        XCTAssertEqual(model.current?.text, "current text")
+        let trash = try await model.store.deleted()
+        XCTAssertEqual(trash.first?.text, "deleted text")
+        let archive = VersionArchive(root: root.appendingPathComponent("VersionHistory.git"), libraryID: first.libraryID, libraryKey: old)
+        XCTAssertThrowsError(try archive.settings())
+        let leftover = await model.store.pendingRotationCopy()
+        XCTAssertNil(leftover)
+        let versions = try await model.store.versions(id)
+        XCTAssertEqual(versions.map(\.id), previous.map(\.id))
+        let content = try await model.store.versionContent(XCTUnwrap(versions.last))
+        XCTAssertEqual(content.text, "historical text")
+        await model.lockBuffers()
+        await model.recoverLibrary(text: recovery, requireAuthentication: true)
+        XCTAssertEqual(model.current?.text, "current text")
+    }
+
+    func testRotationRejectsLinkedImportBackup() async throws {
+        let (model, keys, root, _) = try await fixture()
+        let recovery = try await enable(model)
+        let original = model.protection
+        let backup = root.appendingPathComponent("Migration Backups")
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: backup.appendingPathComponent("link"), withDestinationURL: root)
+        await model.rotateLibraryKey(recoveryText: recovery)
+        XCTAssertEqual(model.protection, original)
+        XCTAssertEqual(keys.entries.count, 1)
+        XCTAssertTrue(model.securityStatus.contains("Unsupported link"))
+    }
+
+    func testRotationRejectsWrongRecoveryAndDamagedFileBeforeCommit() async throws {
+        let (model, keys, root, _) = try await fixture()
+        let recovery = try await enable(model)
+        let original = try XCTUnwrap(model.protection)
+        await model.rotateLibraryKey(recoveryText: LibraryRecoveryKey().text)
+        XCTAssertEqual(model.protection, original)
+        let damaged = root.appendingPathComponent("Recovery/unreadable")
+        try PrivateFiles.write(Data("invalid".utf8), to: damaged)
+        await model.rotateLibraryKey(recoveryText: recovery)
+        let stored = try await model.store.protectionStatus()
+        XCTAssertEqual(stored, original)
+        XCTAssertEqual(keys.entries.count, 1)
+        XCTAssertTrue(model.canEdit)
+        XCTAssertEqual(try Data(contentsOf: damaged), Data("invalid".utf8))
+    }
+
+    func testPendingCleanupSurvivesRecoveryAndRelaunchWithoutDeletingOldKeys() async throws {
+        let (model, keys, root, defaults) = try await fixture()
+        let id = try XCTUnwrap(model.selectedID)
+        model.textChanged(id, text: "protected document")
+        let recovery = try await enable(model)
+        let original = try XCTUnwrap(model.protection)
+        await model.lockBuffers()
+        keys.failRemoval = true
+        keys.removalFailure = "Ownership error (-25244)"
+        await model.recoverLibrary(text: recovery, requireAuthentication: true)
+        XCTAssertFalse(model.isLocked)
+        XCTAssertEqual(model.current?.text, "protected document")
+        XCTAssertTrue(model.securityStatus.contains("-25244"))
+        XCTAssertEqual(model.protection?.retiringKeyIDs, [original.keyID])
+        keys.failRemoval = false
+        await model.lockBuffers()
+        await model.recoverLibrary(text: recovery, requireAuthentication: true)
+        XCTAssertFalse(model.isLocked)
+        let replacement = try XCTUnwrap(model.protection)
+        XCTAssertEqual(replacement.retiringKeyIDs?.count, 2)
+        XCTAssertEqual(keys.entries.count, 3)
+        model.textChanged(id, text: "edited after recovery")
+        await model.lockBuffers()
+        await model.store.closeProtectedLibrary()
+        let reopened = AppModel(root: root, defaults: defaults, libraryKeys: keys)
+        keys.allowed = false
+        await reopened.load()
+        XCTAssertTrue(reopened.isLocked)
+        XCTAssertTrue(reopened.buffers.isEmpty)
+        keys.allowed = true
+        await reopened.unlockLibrary()
+        XCTAssertTrue(reopened.canEdit)
+        XCTAssertEqual(reopened.current?.text, "edited after recovery")
+        XCTAssertEqual(reopened.protection, replacement)
+        XCTAssertEqual(keys.entries.count, 3)
+        await reopened.store.closeProtectedLibrary()
+    }
+
+    func testInterruptedRetirementRequiresExplicitRetry() async throws {
         let (model, keys, _, _) = try await fixture()
         _ = try await enable(model)
         keys.failRemoval = true
         await model.changeAuthentication(true)
-        XCTAssertNotNil(model.protection?.retiringKeyIDs)
-        XCTAssertEqual(keys.entries.count, 2)
-        keys.failRemoval = false
         await model.lockBuffers()
         await model.unlockLibrary()
         XCTAssertFalse(model.isLocked)
+        await model.retryKeyCleanup()
+        XCTAssertFalse(model.isLocked)
+        XCTAssertNotNil(model.protection?.retiringKeyIDs)
+        XCTAssertEqual(keys.entries.count, 2)
+        keys.failRemoval = false
+        await model.retryKeyCleanup()
         XCTAssertNil(model.protection?.retiringKeyIDs)
         XCTAssertEqual(keys.entries.count, 1)
     }

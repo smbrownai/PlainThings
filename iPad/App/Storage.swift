@@ -51,6 +51,8 @@ struct StorageView: View {
   @State private var authenticate = false
   @State private var action = ""
   @State private var export = false
+  @State private var rotating = false
+  @State private var rotationKey = ""
 
   var body: some View {
     Form {
@@ -58,13 +60,28 @@ struct StorageView: View {
       if let value = library.header {
         Section("Library protection") {
           Label("Encrypted on this iPad", systemImage: "lock.shield")
+          Text(value.requiresAuthentication
+            ? "Device authentication required"
+            : "Keychain only · anyone using this unlocked iPad can open the library.")
           if value.retiringKeyIDs != nil {
-            Text("Protection incomplete. Lock and unlock to retry key cleanup.").foregroundStyle(.red)
-          } else {
-            Text(value.requiresAuthentication
-              ? "Device authentication required"
-              : "Keychain only · anyone using this unlocked iPad can open the library.")
+            Text("Older Keychain entries may still protect a copy of your key. You can use your buffers. Rotate the key or finish cleanup before changing protection settings.")
+              .font(.footnote)
+            Button("Retry Removing Previous Keys") { library.run { try await library.retryKeyCleanup() } }
           }
+          Button("Rotate Encryption Key…") { rotating = true }
+            .alert("Rotate encryption key", isPresented: $rotating) {
+              SecureField("Current recovery key (PT1-…)", text: $rotationKey)
+                .privacySensitive().textInputAutocapitalization(.never).autocorrectionDisabled()
+              Button("Cancel", role: .cancel) { rotationKey = "" }
+              Button("Rotate Key") {
+                let text = rotationKey
+                rotationKey = ""
+                library.run { try await library.rotateLibraryKey(recoveryText: text) }
+              }.disabled(rotationKey.isEmpty)
+            } message: {
+              Text("Enter your current recovery key to re-encrypt buffers, deleted items, recovery files and version history. Allow space for a second copy. Your recovery key and device authentication settings stay the same. Old Keychain entries may still unlock earlier backups.")
+            }
+            .onDisappear { rotationKey = ""; rotating = false }
           Button(
             value.requiresAuthentication
               ? "Remove Authentication" : "Require Face ID, Touch ID or Passcode"

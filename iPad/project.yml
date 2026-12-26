@@ -69,10 +69,10 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleShortVersionString: "0.9.7.5"
+        CFBundleShortVersionString: "0.9.7.6"
         CFBundleVersion: PLAINTHINGS_BUILD_TIMESTAMP
         CFBundleDisplayName: Plain Things
-        NSHumanReadableCopyright: "Copyright © 2026 Plain Things contributors. MIT License."
+        NSHumanReadableCopyright: "Copyright © 2026 Shawn M. Brown. MIT License."
         NSFaceIDUsageDescription: Unlock your encrypted Plain Things buffers.
         UILaunchScreen: {}
         UIApplicationSceneManifest:

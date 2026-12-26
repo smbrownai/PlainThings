@@ -342,12 +342,12 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertTrue(app.textViews["editor"].waitForExistence(timeout: 10))
     app.buttons["Assistant"].firstMatch.tap()
     let missing = app.staticTexts["No API key · Settings → Connections"].firstMatch
-    for (previous, provider) in [("Apple", "Gemini"), ("Gemini", "Grok"), ("Grok", "Claude"), ("Claude", "ChatGPT")] {
-      app.buttons["Provider, \(previous)"].firstMatch.tap()
+    for provider in ["Gemini", "Grok", "Claude", "ChatGPT"] {
+      app.descendants(matching: .any)["aiServicePicker"].firstMatch.tap()
       app.buttons[provider].firstMatch.tap()
       XCTAssertTrue(missing.waitForExistence(timeout: 4))
     }
-    app.buttons["Done"].firstMatch.tap()
+    app.buttons["Close AI panel"].firstMatch.tap()
     app.buttons["openSettings"].firstMatch.tap()
     app.buttons["Connections"].firstMatch.tap()
     let field = app.secureTextFields["Gemini API key"].firstMatch
@@ -379,14 +379,18 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Total on disk"].firstMatch.waitForExistence(timeout: 5))
     app.buttons["Done"].firstMatch.tap()
     app.buttons["Assistant"].firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["On this iPad only"].firstMatch.waitForExistence(timeout: 5))
-    let clear = app.buttons["Clear History…"].firstMatch
-    let send = app.buttons["Send"].firstMatch
-    XCTAssertTrue(clear.exists && send.exists)
-    XCTAssertLessThan(clear.frame.midX, send.frame.midX)
-    XCTAssertEqual(clear.frame.midY, send.frame.midY, accuracy: 4)
-    XCTAssertFalse(clear.isEnabled)
+    XCTAssertTrue(app.navigationBars["AI Assistance"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.textFields["AI prompt"].firstMatch.exists)
+    let actions = app.buttons["AI actions"].firstMatch
+    let send = app.buttons["Send prompt"].firstMatch
+    XCTAssertTrue(actions.exists && send.exists)
+    XCTAssertLessThan(actions.frame.midX, send.frame.midX)
+    XCTAssertEqual(actions.frame.midY, send.frame.midY, accuracy: 4)
     XCTAssertFalse(send.isEnabled)
+    actions.tap()
+    let clear = app.buttons["Clear History…"].firstMatch
+    XCTAssertTrue(clear.waitForExistence(timeout: 3))
+    XCTAssertFalse(clear.isEnabled)
     XCTAssertFalse(app.buttons["Connections"].firstMatch.exists)
     XCTAssertFalse(app.buttons["Writing Tools"].firstMatch.exists)
     XCTAssertFalse(app.switches["Transform text"].firstMatch.exists)

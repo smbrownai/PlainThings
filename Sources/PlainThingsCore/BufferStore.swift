@@ -705,6 +705,135 @@ public actor BufferStore {
         try storeProtection(pending, key: libraryKey)
         try resumeConversion()
     }
+    private func rotationDirectory(_ id: UUID) -> URL {
+        root.deletingLastPathComponent().appendingPathComponent(".pt-rotation-" + id.uuidString, isDirectory: true)
+    }
+
+    public func pendingRotationCopy() -> URL? {
+        guard let protection else { return nil }
+        let folder = rotationDirectory(protection.libraryID)
+        return files.fileExists(atPath: folder.path) ? folder : nil
+    }
+
+    // Carry the one-time import backup across the directory swap without
+    // opening its files. Verify the same inodes before removing the old tree.
+    private func preserveImportBackup(_ source: URL, at target: URL, verify: Bool) throws {
+        var original = stat(), destination = stat()
+        guard lstat(source.path, &original) == 0 else { throw PlainError("Cannot inspect the import backup.") }
+        switch original.st_mode & S_IFMT {
+        case S_IFDIR:
+            if !verify { try privateDirectory(target) }
+            guard lstat(target.path, &destination) == 0, destination.st_mode & S_IFMT == S_IFDIR else {
+                throw PlainError("Cannot verify the import backup directory.")
+            }
+            let names = try files.contentsOfDirectory(atPath: source.path)
+            for name in names {
+                try preserveImportBackup(source.appendingPathComponent(name), at: target.appendingPathComponent(name), verify: verify)
+            }
+            guard Set(try files.contentsOfDirectory(atPath: target.path)) == Set(names) else {
+                throw PlainError("The import backup changed during rotation.")
+            }
+        case S_IFREG:
+            if !verify { try files.linkItem(at: source, to: target) }
+            guard lstat(target.path, &destination) == 0, original.st_dev == destination.st_dev,
+                  original.st_ino == destination.st_ino else { throw PlainError("Cannot verify the import backup.") }
+        default:
+            throw PlainError("Unsupported link or special file in the import backup.")
+        }
+    }
+
+    // Keep the active tree intact until every replacement has been read back.
+    // The same lock inode must protect both names across the atomic directory swap.
+    public func rotateKey(from original: LibraryProtection, to replacement: LibraryProtection,
+                          key: SymmetricKey) throws -> URL? {
+        try checkAccess()
+        guard lease >= 0, let oldKey = libraryKey, protection == original,
+              original.mode == .encrypted, oldKey != key,
+              try JSONDecoder().decode(LibraryProtection.self, from: Data(contentsOf: protectionURL)) == original,
+              replacement.libraryID == original.libraryID, replacement.version == original.version,
+              replacement.mode == .encrypted, replacement.requiresAuthentication == original.requiresAuthentication,
+              replacement.keyID != original.keyID, replacement.retiringKeyIDs == nil,
+              !(original.retiringKeyIDs ?? []).contains(replacement.keyID)
+        else { throw PlainError("Library protection changed. Reopen the library before rotating its key.") }
+        try original.validate(with: oldKey)
+        try replacement.validate(with: key)
+        let stage = rotationDirectory(original.libraryID)
+        guard pendingRotationCopy() == nil else {
+            throw PlainError("A previous rotation left an encrypted copy at " + stage.path + ". Review it before rotating again.")
+        }
+        try files.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var committedSwap = false
+        defer { if !committedSwap { try? files.removeItem(at: stage) } }
+        let managed = [live, trash, recovery]
+        let names = Set(managed.map(\.lastPathComponent) + [historyRoot.lastPathComponent,
+            protectionURL.lastPathComponent, protectionURL.lastPathComponent + ".previous"])
+        let children = try files.contentsOfDirectory(atPath: root.path)
+        let backup = "Migration Backups"
+        guard !children.contains(where: { $0.hasPrefix(".clear-") }) else {
+            throw PlainError("Finish clearing conversation history before rotating the library key.")
+        }
+        for name in children where !names.contains(name) {
+            let item = root.appendingPathComponent(name)
+            if name == backup {
+                try preserveImportBackup(item, at: stage.appendingPathComponent(name), verify: false)
+                continue
+            }
+            let attributes = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
+                throw PlainError("Unexpected folder or link in the library. Rotation stopped without changing the library.")
+            }
+            try files.linkItem(at: item, to: stage.appendingPathComponent(name))
+        }
+        var held = stat(), staged = stat()
+        guard fstat(lease, &held) == 0,
+              lstat(stage.appendingPathComponent(".library-protection.lock").path, &staged) == 0,
+              held.st_dev == staged.st_dev, held.st_ino == staged.st_ino else {
+            throw PlainError("Could not preserve exclusive library access.")
+        }
+        for folder in managed { try privateDirectory(stage.appendingPathComponent(folder.lastPathComponent)) }
+        let sources = try managedFiles()
+        for source in sources {
+            try Task.checkCancellation()
+            let path = try relative(source)
+            let output = stage.appendingPathComponent(path)
+            try privateDirectory(output.deletingLastPathComponent())
+            let bytes = try LibraryCipher.open(Data(contentsOf: source), key: oldKey, libraryID: original.libraryID, path: path)
+            try PrivateFiles.write(LibraryCipher.seal(bytes, key: key, libraryID: original.libraryID, path: path), to: output)
+            guard try LibraryCipher.open(Data(contentsOf: output), key: key, libraryID: original.libraryID, path: path) == bytes
+            else { throw PlainError("Rotated file verification failed.") }
+        }
+        if hasVersionArchive() {
+            try archive().rotate(into: VersionArchive(root: stage.appendingPathComponent(historyRoot.lastPathComponent),
+                                                      libraryID: original.libraryID, libraryKey: key))
+        }
+        for name in [protectionURL.lastPathComponent, protectionURL.lastPathComponent + ".previous"] {
+            let output = stage.appendingPathComponent(name)
+            try PrivateFiles.write(encoder.encode(replacement), to: output)
+            let saved = try JSONDecoder().decode(LibraryProtection.self, from: Data(contentsOf: output))
+            try saved.validate(with: key)
+            guard saved == replacement else { throw PlainError("Rotated header verification failed.") }
+        }
+        try Task.checkCancellation()
+        guard try managedFiles() == sources,
+              Set(try files.contentsOfDirectory(atPath: root.path)) == Set(children),
+              renamex_np(root.path, stage.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw PlainError("Could not switch libraries atomically. The original library is still active.")
+        }
+        committedSwap = true
+        protection = replacement
+        libraryKey = key
+        timeline = nil
+        // A cleanup failure after commit must never trigger removal of the new protector.
+        do {
+            if children.contains(backup) {
+                try preserveImportBackup(stage.appendingPathComponent(backup), at: root.appendingPathComponent(backup), verify: true)
+            }
+            try files.removeItem(at: stage)
+            return nil
+        }
+        catch { return stage }
+    }
+
     public func finishRetirement() throws -> LibraryProtection {
         guard var current = protection, let libraryKey else { throw PlainError("Unlock first.") }
         try current.validate(with: libraryKey)
