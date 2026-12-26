@@ -4,21 +4,27 @@ Plain Things uses a Homebrew cask for the packaged Mac app. The download is a st
 
 ## Install and update
 
-The first cask is published only after its verified public download is available. Once `Casks/plain-things.rb` is present in this repository:
+Install from this repository’s tap:
 
 ```sh
 brew tap smbrownai/plainthings https://github.com/smbrownai/PlainThings.git
-brew install --cask smbrownai/plainthings/plain-things
+brew install --cask smbrownai/plainthings/plain-things@beta
 ```
+
+If a manually installed `Plain Things.app` is already in the destination directory, quit it and move only that app bundle aside first. Preserve the local library, preferences and Keychain entries.
 
 To update:
 
 ```sh
 brew update
-brew upgrade --cask smbrownai/plainthings/plain-things
+brew upgrade --cask smbrownai/plainthings/plain-things@beta
 ```
 
-Uninstall with `brew uninstall --cask smbrownai/plainthings/plain-things`. The cask does not delete the app's saved buffers, preferences or Keychain credentials. Back up important notes before installing any testing prerelease.
+Uninstall with `brew uninstall --cask smbrownai/plainthings/plain-things@beta`. The cask does not delete the app's saved buffers, preferences or Keychain credentials. Back up important notes before installing any testing prerelease.
+
+The beta channel is named `plain-things@beta`; a stable cask will be introduced separately when a stable release is ready. Fully qualified installation is an explicit trust decision for this cask. For maintainer audits, review the definition and, if requested by Homebrew, use `brew trust --cask smbrownai/plainthings/plain-things@beta` rather than trusting every cask in the tap.
+
+The tap records the intentionally supported beta version in `audit_exceptions/github_prerelease_allowlist.json`. This is scoped to the exact cask version/build, not a blanket exception for future prereleases. Download, SHA-256, architecture, OS and signature checks remain in force.
 
 ## Release rules
 
@@ -45,4 +51,4 @@ The helper refuses an existing output directory, an unexpected payload, device-s
 
 Create a draft GitHub release targeting the recorded source commit and upload only the named Mac ZIP and `SHA256SUMS`. Verify the uploaded bytes, then publish the release. Keep versioned assets immutable: do not overwrite an existing release's download.
 
-Finally publish the generated `plain-things.rb` as `Casks/plain-things.rb` through the source-safety workflow, after confirming the download is public. Run Homebrew's cask style/audit/fetch checks, and test installation into a temporary app directory before recommending the command. This order avoids publishing an installer that points to a missing or draft-only asset.
+Finally publish the generated `plain-things@beta.rb` as `Casks/plain-things@beta.rb` and its generated `github_prerelease_allowlist.json` under `audit_exceptions/` through the source-safety workflow, after confirming the download is public. Run Homebrew's cask style/audit/fetch checks, and test installation into a temporary app directory before recommending the command. This order avoids publishing an installer that points to a missing or draft-only asset.

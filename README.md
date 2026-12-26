@@ -4,6 +4,19 @@ A native Swift scratchpad for macOS and iPadOS 27 and later, inspired by Notes, 
 
 Plain Things provides persistent text buffers with a sidebar, pinned Quick Access, syntax highlighting, search and replace, optional AI assistance, and manual GitHub repository/Gist transfers. It also supports structural editing blocks, local version history, optional local encryption, and optional encrypted iCloud Drive folder sync. The Mac and iPad apps keep independent local libraries.
 
+## Install on Mac
+
+Requires Apple silicon and macOS 27 or newer. The current download is a testing prerelease.
+
+```sh
+brew tap smbrownai/plainthings https://github.com/smbrownai/PlainThings.git
+brew install --cask smbrownai/plainthings/plain-things@beta
+```
+
+Update with `brew update` followed by `brew upgrade --cask smbrownai/plainthings/plain-things@beta`. Downloads are Developer ID-signed, notarized and pinned by SHA-256. See [Homebrew releases](docs/HOMEBREW.md) for details. Homebrew installs the Mac app only.
+
+If a manually installed `Plain Things.app` already occupies the destination, quit it and move that app bundle aside before installation. Keep its Application Support library, preferences and credentials. The cask's uninstall operation does not delete those data.
+
 ## Build and test
 
 Requires Xcode 27+ with Swift 6.2+ on macOS 27+. No third-party Swift package dependencies are fetched.

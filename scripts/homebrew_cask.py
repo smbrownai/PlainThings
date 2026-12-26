@@ -44,7 +44,7 @@ def identity(info,commit,arch='arm64'):
 
 def render(metadata):
     require(bool(re.fullmatch(r'[0-9a-f]{64}',metadata.get('sha256',''))),'Expected a real SHA-256 digest.')
-    return f'''cask "plain-things" do
+    return f'''cask "plain-things@beta" do
   version "{metadata['version']},{metadata['build']}"
   sha256 "{metadata['sha256']}"
 
@@ -63,6 +63,9 @@ def render(metadata):
   app "Plain Things.app"
 end
 '''
+
+def prerelease_allowlist(metadata):
+    return {"plain-things@beta": metadata['version']+','+metadata['build']}
 
 def inspect_archive(path):
     require(path.is_file() and not path.is_symlink(),'Expected a regular app ZIP.')
@@ -116,7 +119,9 @@ def verify_directory(directory, native=True):
             subprocess.run(['ditto','-xk',str(asset),t],check=True)
             info,arch=inspect_app_payload(Path(t)/'Plain Things.app')
             require(identity(info,data['source_commit'],arch)==expected,'Downloaded app does not match its release metadata.')
-    require((directory/'plain-things.rb').read_text()==render(data),'Cask changed or has an incorrect digest.')
+    require((directory/'plain-things@beta.rb').read_text()==render(data),'Cask changed or has an incorrect digest.')
+    require(json.loads((directory/'github_prerelease_allowlist.json').read_text())==prerelease_allowlist(data),
+            'The beta audit declaration must permit only this exact version/build.')
     require((directory/'SHA256SUMS').read_text()==f"{data['sha256']}  {data['asset']}\n",'Checksum record changed.')
     return data
 
@@ -133,7 +138,8 @@ def prepare(app,output,commit):
         subprocess.run(['ditto','--norsrc','--noextattr','-c','-k','--keepParent',str(app),str(asset)],check=True)
         inspect_archive(asset);data['sha256']=sha256(asset)
         checks_module().verify(asset,app,data['sha256'],True)
-        (output/'plain-things.rb').write_text(render(data))
+        (output/'plain-things@beta.rb').write_text(render(data))
+        (output/'github_prerelease_allowlist.json').write_text(json.dumps(prerelease_allowlist(data),indent=2)+'\n')
         (output/'SHA256SUMS').write_text(f"{data['sha256']}  {data['asset']}\n")
         (output/'release.json').write_text(json.dumps(data,indent=2)+'\n')
         (output/'RELEASE_NOTES.md').write_text(f"Plain Things {data['version']} for Apple silicon Macs running macOS 27 or newer.\n\nMac build {data['build']}. This is a testing prerelease.\n\nThe download contains only the Developer ID-signed, notarized and stapled Mac application. Private beta bundles, iPad packages, logs, debug symbols, source snapshots, signing keys and credentials are excluded. Signed apps necessarily contain normal public Developer ID/profile metadata.\n\nSource commit: {data['source_commit']}\n\nSHA-256: {data['sha256']}\n")

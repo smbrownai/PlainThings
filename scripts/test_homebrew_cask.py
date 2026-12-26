@@ -14,6 +14,7 @@ class HomebrewTests(unittest.TestCase):
     def test_immutable_version_build_and_real_digest(self):
         d=m.identity(self.info(),'a'*40);d['sha256']='b'*64
         c=m.render(d)
+        self.assertIn('cask "plain-things@beta" do',c)
         self.assertIn('version "0.9.7.5,20261226120000"',c)
         self.assertIn('sha256 "'+'b'*64+'"',c)
         self.assertIn('depends_on arch: :arm64',c)
@@ -47,11 +48,15 @@ class HomebrewTests(unittest.TestCase):
             asset=root/d['asset']
             with zipfile.ZipFile(asset,'w') as z:z.writestr('Plain Things.app/Contents/Info.plist','synthetic')
             d['sha256']=m.sha256(asset)
-            (root/'release.json').write_text(json.dumps(d));(root/'plain-things.rb').write_text(m.render(d));(root/'SHA256SUMS').write_text(f"{d['sha256']}  {d['asset']}\n")
+            (root/'github_prerelease_allowlist.json').write_text(json.dumps(m.prerelease_allowlist(d)))
+            (root/'release.json').write_text(json.dumps(d));(root/'plain-things@beta.rb').write_text(m.render(d));(root/'SHA256SUMS').write_text(f"{d['sha256']}  {d['asset']}\n")
             self.assertEqual(m.verify_directory(root,native=False)['sha256'],d['sha256'])
-            (root/'plain-things.rb').write_text('changed')
+            (root/'plain-things@beta.rb').write_text('changed')
             with self.assertRaises(ValueError):m.verify_directory(root,native=False)
-            (root/'plain-things.rb').write_text(m.render(d));asset.write_bytes(b'changed')
+            (root/'plain-things@beta.rb').write_text(m.render(d));asset.write_bytes(b'changed')
             with self.assertRaises(ValueError):m.verify_directory(root,native=False)
 
+    def test_beta_audit_declaration_is_version_scoped(self):
+        d=m.identity(self.info(),'a'*40)
+        self.assertEqual(m.prerelease_allowlist(d),{'plain-things@beta':'0.9.7.5,20261226120000'})
 if __name__=='__main__':unittest.main()

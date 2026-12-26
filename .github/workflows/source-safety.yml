@@ -27,3 +27,5 @@ jobs:
           done < "$RUNNER_TEMP/public-commits"
       - name: Test publication safeguards
         run: python3 -B scripts/test_public_tree.py
+      - name: Test Homebrew release metadata
+        run: python3 -B scripts/test_homebrew_cask.py
