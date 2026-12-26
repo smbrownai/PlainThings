@@ -1,0 +1,42 @@
+# Build products, caches and local release evidence
+.build/
+.swiftpm/
+dist/
+DerivedData/
+Builds/
+*.app/
+*.xcarchive/
+*.dSYM/
+*.xcresult/
+*.ipa
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.log
+
+# Personal Xcode state and local signing inputs
+.DS_Store
+**/xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+iPad/Development.plist
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.p8
+*.pem
+*.key
+*.cer
+*.csr
+
+# Credentials and machine-local configuration
+.env
+.env.*
+!.env.example
+*.local.xcconfig
+secrets/
+credentials/
+__pycache__/
+*.pyc

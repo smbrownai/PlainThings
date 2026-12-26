@@ -1,0 +1,9 @@
+* text=auto
+*.swift text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ttf binary
+*.png binary
+*.docx binary
+Sources/PlainThings/Resources/Fonts/*OFL.txt -text

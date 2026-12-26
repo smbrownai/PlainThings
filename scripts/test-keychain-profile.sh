@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${DEVELOPER_TEAM:?}" "${DEVELOPER_PROFILE:?}" "${DEVELOPER_ID:?}"
+dir="$(mktemp -d "$PWD/.build/KeychainProbe.XXXXXXXX")"
+app="$dir/Probe.app"
+bin="$app/Contents/MacOS/PlainThings"
+mkdir -p "$app/Contents/MacOS"
+cp Resources/Info.plist "$app/Contents/"
+python3 scripts/profile.py "$DEVELOPER_PROFILE" "$DEVELOPER_ID" "$dir/entitlements.plist"
+group="$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["com.apple.application-identifier"])' "$dir/entitlements.plist")"
+plutil -insert PlainThingsKeychainAccessGroup -string "$group" "$app/Contents/Info.plist"
+swiftc -swift-version 6 -target arm64-apple-macos27.0 -DPLAINTHINGS_DISTRIBUTION -I .build/release -I Sources/CZlib Sources/PlainThings/Keychain.swift scripts/KeychainProbe.swift .build/release/PlainThingsCore.o -lz -o "$bin"
+codesign --force --options runtime --timestamp=none --sign "$DEVELOPER_ID" "$app"
+id="$(uuidgen)"
+trap '"$bin" cleanup "$id"' EXIT
+"$bin" seed "$id"
+cp "$DEVELOPER_PROFILE" "$app/Contents/embedded.provisionprofile"
+codesign --force --options runtime --timestamp=none --entitlements "$dir/entitlements.plist" --sign "$DEVELOPER_ID" "$app"
+codesign --verify --strict "$app"
+"$bin" verify "$id"

@@ -1,0 +1,1 @@
+Synthetic ZIP fixtures produced with Python standard-library zipfile, not the app ZIP reader. No real documents, external resources or executable payloads. Expected text excludes deleted/hidden/drawing/header/comment content and field instructions. The entity fixtures intentionally test rejection.
