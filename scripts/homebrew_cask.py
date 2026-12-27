@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare an immutable Homebrew download from one verified, notarized Mac app."""
+"""Prepare a Mac installer and immutable Homebrew ZIP from one verified, notarized Mac app."""
 import argparse
 from datetime import datetime
 import hashlib
@@ -8,7 +8,8 @@ import json
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
-import shutil
+import os
+import xml.etree.ElementTree as ET
 import stat
 import subprocess
 import sys
@@ -39,7 +40,9 @@ def identity(info,commit,arch='arm64'):
     require(arch=='arm64','This cask currently supports Apple silicon only.')
     require(bool(re.fullmatch(r'[0-9a-f]{40}',commit)),'Expected an exact public source commit.')
     tag=f'v{version}-{build}';asset=f'PlainThings-{version}-{build}-macOS-arm64.zip'
-    return {'version':version,'build':build,'tag':tag,'asset':asset,'source_commit':commit,
+    installer=asset[:-4]+'.pkg'
+    return {'installer':installer,'installer_url':f'{REPOSITORY}/releases/download/{tag}/{installer}',
+            'version':version,'build':build,'tag':tag,'asset':asset,'source_commit':commit,
             'arch':'arm64','minimum_macos':'27.0','url':f'{REPOSITORY}/releases/download/{tag}/{asset}'}
 
 def render(metadata):
@@ -107,6 +110,78 @@ def inspect_app_payload(app):
     arch=subprocess.check_output(['lipo','-archs',str(executable)],text=True).strip()
     return plistlib.loads((app/'Contents/Info.plist').read_bytes()),arch
 
+def checksums(data):
+    return (f"{data['sha256']}  {data['asset']}\n"
+            f"{data['installer_sha256']}  {data['installer']}\n")
+
+def installer_version(data):
+    return f"{data['version']}.{data['build']}"
+
+def app_team(app):
+    details=subprocess.run(['codesign','-dv','--verbose=2',app],capture_output=True,text=True,check=True)
+    match=re.search(r'^TeamIdentifier=([A-Z0-9]+)$',details.stderr,re.M)
+    require(match,'Missing app signing team.')
+    return match.group(1)
+
+def build_installer(payload,package,data,work):
+    profile=os.environ.get('NOTARY_PROFILE')
+    require(profile,'Set NOTARY_PROFILE to notarize the installer.')
+    team=app_team(payload/'Plain Things.app')
+    identities=subprocess.check_output(['security','find-identity','-v','-p','basic'],text=True)
+    matches=[line.split()[1] for line in identities.splitlines()
+             if 'Developer ID Installer:' in line and '('+team+')' in line]
+    require(len(matches)==1,'Expected one valid Developer ID Installer identity for the app signing team.')
+    component=work/'component.pkg'
+    settings=work/'components.plist'
+    settings.write_bytes(plistlib.dumps([dict(RootRelativeBundlePath='Plain Things.app',
+        BundleHasStrictIdentifier=True,BundleIsVersionChecked=True,BundleIsRelocatable=False,
+        BundleOverwriteAction='upgrade')]))
+    subprocess.run(['pkgbuild','--root',payload,'--component-plist',settings,'--identifier',BUNDLE_ID+'.pkg',
+                    '--version',installer_version(data),'--install-location','/Applications',
+                    '--ownership','recommended',component],check=True)
+    requirements=work/'requirements.plist'
+    requirements.write_bytes(plistlib.dumps(dict(os=[data['minimum_macos']],arch=[data['arch']])))
+    distribution=work/'Distribution'
+    subprocess.run(['productbuild','--synthesize','--product',requirements,'--package',component,distribution],check=True)
+    tree=ET.parse(distribution)
+    title=ET.Element('title')
+    title.text='Plain Things '+data['version']
+    tree.getroot().insert(0,title)
+    tree.getroot().insert(1,ET.Element('domains',enable_anywhere='false',enable_currentUserHome='false',
+                                       enable_localSystem='true'))
+    tree.write(distribution,encoding='utf-8',xml_declaration=True)
+    subprocess.run(['productbuild','--distribution',distribution,'--package-path',work,'--sign',matches[0],
+                    '--timestamp',package],check=True)
+    result=json.loads(subprocess.check_output(['xcrun','notarytool','submit',package,'--keychain-profile',
+                                               profile,'--wait','--output-format','json']))
+    require(result.get('status')=='Accepted','Installer notarization failed. Check submission '+str(result.get('id')))
+    subprocess.run(['xcrun','stapler','staple',package],check=True)
+
+def verify_installer(package,payload,data,work):
+    signature=subprocess.check_output(['pkgutil','--check-signature',package],text=True)
+    team=app_team(payload/'Plain Things.app')
+    require(any('Developer ID Installer:' in line and '('+team+')' in line for line in signature.splitlines()),
+            'Installer signing team does not match app.')
+    subprocess.run(['xcrun','stapler','validate',package],check=True)
+    subprocess.run(['spctl','--assess','--type','install',package],check=True)
+    expanded=work/'expanded'
+    subprocess.run(['pkgutil','--expand-full',package,expanded],check=True)
+    component=expanded/'component.pkg'
+    require(set(expanded.iterdir())=={component,expanded/'Distribution'} and
+            {p.name for p in component.iterdir()}=={'PackageInfo','Bom','Payload'},
+            'Unexpected installer components or scripts.')
+    info=ET.parse(component/'PackageInfo').getroot()
+    require(info.get('install-location')=='/Applications' and info.get('relocatable')=='false'
+            and info.get('identifier')==BUNDLE_ID+'.pkg' and info.get('version')==installer_version(data),
+            'Wrong installation destination, identifier or version.')
+    dist=ET.parse(expanded/'Distribution')
+    require(dist.find('options').get('hostArchitectures')==data['arch'] and
+            dist.find('volume-check/allowed-os-versions/os-version').get('min')==data['minimum_macos'],
+            'Unexpected installer system requirements.')
+    installed=component/'Payload'
+    inspect_app_payload(installed/'Plain Things.app')
+    subprocess.run(['diff','-qr',payload,installed],check=True)
+
 def verify_directory(directory, native=True):
     data=json.loads((directory/'release.json').read_text())
     expected=identity({'CFBundleShortVersionString':data['version'],'CFBundleVersion':data['build'],
@@ -114,15 +189,20 @@ def verify_directory(directory, native=True):
     require(all(data.get(k)==v for k,v in expected.items()),'Release metadata does not match canonical naming.')
     asset=directory/data['asset'];require(sha256(asset)==data['sha256'],'Release ZIP changed.')
     inspect_archive(asset)
+    package=directory/data['installer']
+    require(package.is_file() and not package.is_symlink() and sha256(package)==data.get('installer_sha256'),
+            'Missing or changed Mac installer.')
     if native:
         with tempfile.TemporaryDirectory(prefix='homebrew-release-check-') as t:
-            subprocess.run(['ditto','-xk',str(asset),t],check=True)
-            info,arch=inspect_app_payload(Path(t)/'Plain Things.app')
+            payload=Path(t)/'payload'
+            subprocess.run(['ditto','-xk',asset,payload],check=True)
+            info,arch=inspect_app_payload(payload/'Plain Things.app')
+            verify_installer(package,payload,data,Path(t))
             require(identity(info,data['source_commit'],arch)==expected,'Downloaded app does not match its release metadata.')
     require((directory/'plain-things@beta.rb').read_text()==render(data),'Cask changed or has an incorrect digest.')
     require(json.loads((directory/'github_prerelease_allowlist.json').read_text())==prerelease_allowlist(data),
             'The beta audit declaration must permit only this exact version/build.')
-    require((directory/'SHA256SUMS').read_text()==f"{data['sha256']}  {data['asset']}\n",'Checksum record changed.')
+    require((directory/'SHA256SUMS').read_text()==checksums(data),'Checksum record changed.')
     return data
 
 def prepare(app,output,commit):
@@ -138,11 +218,22 @@ def prepare(app,output,commit):
         subprocess.run(['ditto','--norsrc','--noextattr','-c','-k','--keepParent',str(app),str(asset)],check=True)
         inspect_archive(asset);data['sha256']=sha256(asset)
         checks_module().verify(asset,app,data['sha256'],True)
+        package=output/data['installer']
+        with tempfile.TemporaryDirectory(prefix='plainthings-installer-') as t:
+            payload=Path(t)/'payload'
+            subprocess.run(['ditto','-xk',asset,payload],check=True)
+            build_installer(payload,package,data,Path(t))
+        data['installer_sha256']=sha256(package)
         (output/'plain-things@beta.rb').write_text(render(data))
         (output/'github_prerelease_allowlist.json').write_text(json.dumps(prerelease_allowlist(data),indent=2)+'\n')
-        (output/'SHA256SUMS').write_text(f"{data['sha256']}  {data['asset']}\n")
+        (output/'SHA256SUMS').write_text(checksums(data))
         (output/'release.json').write_text(json.dumps(data,indent=2)+'\n')
-        (output/'RELEASE_NOTES.md').write_text(f"Plain Things {data['version']} for Apple silicon Macs running macOS 27 or newer.\n\nMac build {data['build']}. This is a testing prerelease.\n\nThe download contains only the Developer ID-signed, notarized and stapled Mac application. Private beta bundles, iPad packages, logs, debug symbols, source snapshots, signing keys and credentials are excluded. Signed apps necessarily contain normal public Developer ID/profile metadata.\n\nSource commit: {data['source_commit']}\n\nSHA-256: {data['sha256']}\n")
+        (output/'RELEASE_NOTES.md').write_text(
+            f"Plain Things {data['version']} for Apple silicon Macs running macOS 27 or newer. "
+            f"Build {data['build']} is a testing prerelease.\n\n"
+            f"Choose the [Mac installer]({data['installer_url']}) or the [ZIP]({data['url']}). "
+            "Both contain the same signed, notarized app. Homebrew users can upgrade through the cask.\n\n"
+            f"Source commit: {data['source_commit']}\n\nSHA-256 checksums\n\n```\n{checksums(data)}```\n")
         verify_directory(output)
     except Exception:
         # Keep a failed local output for diagnosis; it is not marked verified or uploaded.
