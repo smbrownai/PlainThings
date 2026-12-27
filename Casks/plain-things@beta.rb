@@ -1,6 +1,6 @@
 cask "plain-things@beta" do
-  version "0.9.7.5,20261226085622"
-  sha256 "0449ddb367b27f267373260f7500e0a1e19ffe4b3489d39e90a55b56b806974e"
+  version "0.9.7.6,20261226203347"
+  sha256 "5ff1a70760b8ffbcc9cb65c61e60b42667cc31c789f3d961d611b674cd82d6a3"
 
   url "https://github.com/smbrownai/PlainThings/releases/download/v#{version.csv.first}-#{version.csv.second}/PlainThings-#{version.csv.first}-#{version.csv.second}-macOS-arm64.zip"
   name "Plain Things"
