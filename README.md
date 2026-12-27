@@ -6,7 +6,7 @@ Plain Things provides persistent text buffers with a sidebar, pinned Quick Acces
 
 ## Install on Mac
 
-Requires Apple silicon and macOS 27 or newer. The current Mac beta is [0.9.7.6 (build 20261226203347)](https://github.com/smbrownai/PlainThings/releases/tag/v0.9.7.6-20261226203347).
+Requires Apple silicon and macOS 27 or newer. The current Mac beta is [0.9.7.7 (build 20261227080915)](https://github.com/smbrownai/PlainThings/releases/tag/v0.9.7.7-20261227080915).
 
 ```sh
 brew tap smbrownai/plainthings https://github.com/smbrownai/PlainThings.git
