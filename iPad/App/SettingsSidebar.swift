@@ -26,7 +26,7 @@ struct SettingsSidebar: View {
   @AppStorage("checkSpelling") private var checkSpelling = false
   @AppStorage("showLineNumbers") private var showLineNumbers = false
   @AppStorage("resumeBuffer") private var resume = true
-  @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder.createdAscending
+  @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder()
   @AppStorage("showSidebar") private var sidebar = true
   @AppStorage("showPins") private var pins = true
   @AppStorage("theme") private var theme = ColorTheme.system
@@ -117,8 +117,8 @@ struct SettingsSidebar: View {
         }
         VStack(alignment: .leading, spacing: 4) {
           Text("Sidebar order")
-          Picker("Sidebar order", selection: $sidebarOrder) {
-            ForEach(SidebarOrder.allCases, id: \.self) { Text($0.label) }
+          Picker("Sidebar order", selection: $sidebarOrder.field) {
+            ForEach(SidebarOrder.Field.allCases, id: \.self) { Text($0.label) }
           }
           .labelsHidden().pickerStyle(.menu)
           .frame(maxWidth: .infinity, alignment: .trailing)

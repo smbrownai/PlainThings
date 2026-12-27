@@ -242,9 +242,7 @@ import XCTest
     XCTAssertTrue(Status.saved.label(model: "  ").contains("Choose a model"))
   }
 
-  func testSidebarOrdersPreserveManualPins() {
-    let first = NoteBuffer(title: "Pinned 1")
-    let second = NoteBuffer(title: "Pinned 2")
+  func testSidebarOrdersAllVisibleBuffers() throws {
     var a = NoteBuffer(title: "Note 10", text: "éé")
     var b = NoteBuffer(title: "Note 2", text: "abc")
     var c = NoteBuffer(title: "Alpha", text: "abcde")
@@ -254,21 +252,24 @@ import XCTest
     a.modified = b.created
     b.modified = c.created
     c.modified = a.created
-    let pins = [second.id, first.id]
-    let notes = [first, c, a, second, b]
-    let cases: [(SidebarOrder, [NoteBuffer])] = [
-      (.createdAscending, [a,b,c]), (.createdDescending, [c,b,a]),
-      (.modifiedAscending, [c,a,b]), (.modifiedDescending, [b,a,c]),
-      (.nameAscending, [c,b,a]), (.nameDescending, [a,b,c]),
-      (.sizeAscending, [b,a,c]), (.sizeDescending, [c,a,b])
+    let notes = [c, a, b]
+    let cases: [(SidebarOrder.Field, [NoteBuffer])] = [
+      (.created, [a,b,c]), (.modified, [c,a,b]), (.name, [c,b,a]), (.size, [b,a,c])
     ]
-    XCTAssertEqual(cases.count, SidebarOrder.allCases.count)
-    for (order, expected) in cases {
-      let rows = order.rows(notes, pins: pins)
-      XCTAssertEqual(rows.pinned.map(\.id), pins)
-      XCTAssertEqual(rows.others, expected, order.label)
-      XCTAssertEqual(order.rows([first,b], pins: pins).pinned, [first])
+    XCTAssertEqual(SidebarOrder.Field.allCases.map(\.label),
+                   ["Date Created", "Date Modified", "Buffer Name", "Buffer Size"])
+    for (field, expected) in cases {
+      var order = SidebarOrder(field: field)
+      XCTAssertEqual(order.rows(notes), expected)
+      XCTAssertEqual(SidebarOrder(rawValue: order.rawValue), order)
+      order.ascending.toggle()
+      XCTAssertEqual(order.rows(notes), Array(expected.reversed()))
+      XCTAssertEqual(SidebarOrder(rawValue: order.rawValue), order)
     }
+    var saved = try XCTUnwrap(SidebarOrder(rawValue: "modifiedDescending"))
+    saved.field = .name
+    XCTAssertEqual(saved.rawValue, "nameDescending")
+    XCTAssertNil(SidebarOrder(rawValue: "unknownAscending"))
     XCTAssertEqual(EditorWidth.allCases.map(\.label), ["Full", "Medium", "Narrow"])
     XCTAssertEqual(EditorWidth(rawValue: "Three-quarters")?.label, "Medium")
     XCTAssertEqual(EditorWidth(rawValue: "Half")?.label, "Narrow")

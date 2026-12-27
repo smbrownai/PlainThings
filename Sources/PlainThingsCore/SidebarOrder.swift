@@ -1,52 +1,52 @@
 import Foundation
 
-public enum SidebarOrder: String, CaseIterable, Sendable {
-    case createdAscending, createdDescending
-    case modifiedAscending, modifiedDescending
-    case nameAscending, nameDescending
-    case sizeAscending, sizeDescending
+public struct SidebarOrder: RawRepresentable, Equatable, Sendable {
+    public enum Field: String, CaseIterable, Sendable {
+        case created, modified, name, size
 
-    public static let preferenceKey = "sidebarBufferOrder"
-
-    public var label: String {
-        switch self {
-        case .createdAscending: "Date Created (ascending)"
-        case .createdDescending: "Date Created (descending)"
-        case .modifiedAscending: "Date Modified (ascending)"
-        case .modifiedDescending: "Date Modified (descending)"
-        case .nameAscending: "Buffer Name (ascending)"
-        case .nameDescending: "Buffer Name (descending)"
-        case .sizeAscending: "Buffer Size (ascending)"
-        case .sizeDescending: "Buffer Size (descending)"
+        public var label: String {
+            switch self {
+            case .created: "Date Created"
+            case .modified: "Date Modified"
+            case .name: "Buffer Name"
+            case .size: "Buffer Size"
+            }
         }
     }
 
-    /// Order only the visible rows. Neither the library nor its pin order is mutated.
-    public func rows(_ notes: [NoteBuffer], pins: [UUID], grouped: Bool = false) -> (pinned: [NoteBuffer], others: [NoteBuffer]) {
-        let pinSet = Set(pins)
-        var pinned: [UUID: NoteBuffer] = [:]
-        var others: [NoteBuffer] = []
-        for note in notes {
-            let isPinned = pinSet.contains(note.id)
-            if isPinned { pinned[note.id] = note }
-            // Grouped sections include pinned buffers in their normal sort order too.
-            if grouped || !isPinned { others.append(note) }
+    public static let preferenceKey = "sidebarBufferOrder"
+    public var field: Field
+    public var ascending: Bool
+
+    public init(field: Field = .created, ascending: Bool = true) {
+        self.field = field
+        self.ascending = ascending
+    }
+
+    // Keep the original eight stored values so existing preferences survive updates.
+    public var rawValue: String { field.rawValue + (ascending ? "Ascending" : "Descending") }
+
+    public init?(rawValue: String) {
+        let suffix = rawValue.hasSuffix("Ascending") ? "Ascending" : "Descending"
+        guard rawValue.hasSuffix(suffix),
+              let field = Field(rawValue: String(rawValue.dropLast(suffix.count))) else { return nil }
+        self.init(field: field, ascending: suffix == "Ascending")
+    }
+
+    /// Stable ordering of all visible buffers, independent of Quick Access.
+    public func rows(_ notes: [NoteBuffer]) -> [NoteBuffer] {
+        switch field {
+        case .created: return notes.sorted { ascending ? $0.created < $1.created : $0.created > $1.created }
+        case .modified: return notes.sorted { ascending ? $0.modified < $1.modified : $0.modified > $1.modified }
+        case .name:
+            let direction: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
+            return notes.sorted { $0.title.localizedStandardCompare($1.title) == direction }
+        case .size:
+            let sizes = notes.map { $0.text.utf8.count }
+            return notes.indices.sorted {
+                ascending ? sizes[$0] < sizes[$1] : sizes[$0] > sizes[$1]
+            }.map { notes[$0] }
         }
-        // Swift's stable sort keeps equal rows in library order.
-        switch self {
-        case .createdAscending: others.sort { $0.created < $1.created }
-        case .createdDescending: others.sort { $0.created > $1.created }
-        case .modifiedAscending: others.sort { $0.modified < $1.modified }
-        case .modifiedDescending: others.sort { $0.modified > $1.modified }
-        case .nameAscending: others.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .nameDescending: others.sort { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
-        case .sizeAscending, .sizeDescending:
-            let sizes = others.map { $0.text.utf8.count }
-            others = others.indices.sorted {
-                self == .sizeAscending ? sizes[$0] < sizes[$1] : sizes[$0] > sizes[$1]
-            }.map { others[$0] }
-        }
-        return (pins.compactMap { pinned[$0] }, others)
     }
 }
 

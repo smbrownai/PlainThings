@@ -56,13 +56,15 @@ struct WorkspaceDivider: View {
         let window = NSWindow(contentViewController: contentViewController)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.toolbarStyle = .unifiedCompact
-        window.title = AppIdentity.displayName
+        window.setAccessibilityTitle(AppIdentity.displayName)
         window.isReleasedWhenClosed = false
         apply(to: window)
         return window
     }
 
     static func apply(to window: NSWindow) {
+        window.title = ""
+        window.titleVisibility = .hidden
         window.backgroundColor = WorkspacePalette.toolbar
         window.titlebarAppearsTransparent = true
     }

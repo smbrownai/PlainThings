@@ -69,7 +69,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleShortVersionString: "0.9.7.6"
+        CFBundleShortVersionString: "0.9.7.7"
         CFBundleVersion: PLAINTHINGS_BUILD_TIMESTAMP
         CFBundleDisplayName: Plain Things
         NSHumanReadableCopyright: "Copyright © 2026 Shawn M. Brown. MIT License."

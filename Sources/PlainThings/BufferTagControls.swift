@@ -15,11 +15,11 @@ struct BufferTagControls: View {
             if !tags.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 5) {
-                        ForEach(tags.prefix(2), id: \.self) { tag in
+                        ForEach(tags.prefix(3), id: \.self) { tag in
                             Button("#" + tag) { filter(tag) }
                                 .accessibilityIdentifier("headerTag." + tag)
                         }
-                        if tags.count > 2 { Button("+\(tags.count - 2)") { editing = true } }
+                        if tags.count > 3 { Button("+\(tags.count - 3)") { editing = true } }
                     }.fixedSize()
                     Button("Tags (\(tags.count))") { editing = true }
                 }
@@ -103,6 +103,37 @@ struct TagFilterSuggestions: View {
                     }
                 }.scrollIndicators(.hidden).font(.caption).buttonStyle(.borderless)
             }
+        }
+    }
+}
+
+struct SidebarControls: View {
+    @Binding var grouped: Bool
+    @Binding var order: SidebarOrder
+
+    var body: some View {
+        HStack {
+            Toggle("Group by Hashtag", isOn: $grouped)
+            #if os(iOS)
+            Spacer(minLength: 16)
+            #else
+            Spacer(minLength: 0)
+            #endif
+            Button {
+                order.ascending.toggle()
+            } label: {
+                Image(systemName: order.ascending ? "arrow.up" : "arrow.down")
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    #else
+                    .frame(minWidth: 24, minHeight: 24)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Sort direction")
+            .accessibilityValue(order.ascending ? "Ascending" : "Descending")
+            .help(order.ascending ? "Sort descending" : "Sort ascending")
         }
     }
 }

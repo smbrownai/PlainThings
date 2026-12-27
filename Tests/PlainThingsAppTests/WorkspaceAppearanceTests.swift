@@ -30,6 +30,44 @@ import UniformTypeIdentifiers
         model.select(active); _ = await model.flush()
         return (model, isolated)
     }
+    func testGroupedSidebarKeepsScrollExtentWhileScrolling() async throws {
+        let (model, defaults) = await fixture()
+        defaults.set(true, forKey: "groupBuffersByHashtag")
+        for index in 0..<35 {
+            model.create(title: "Sample \(index)")
+            let id = try XCTUnwrap(model.selectedID)
+            model.mutate(id) { $0.setHashtags(index < 12 ? ["tag-\(index)"] : ["large"]) }
+        }
+        _ = await model.flush()
+        let host = NSHostingController(rootView: MainView(model: model).defaultAppStorage(defaults))
+        let window = WorkspaceWindowAppearance.makeWindow(contentViewController: host)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 1100, height: 700))
+        host.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        func sidebar(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.bounds.width < 220,
+               scroll.bounds.height > 200, (scroll.documentView?.bounds.height ?? 0) > scroll.bounds.height {
+                return scroll
+            }
+            for child in view.subviews {
+                if let found = sidebar(in: child) { return found }
+            }
+            return nil
+        }
+        let scroll = try XCTUnwrap(sidebar(in: host.view))
+        let document = try XCTUnwrap(scroll.documentView)
+        let height = document.bounds.height
+        for fraction in [0.5, 1.0, 0.0] {
+            let y = (height - scroll.contentView.bounds.height) * fraction
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(scroll.contentView.bounds.minY, y, accuracy: 2)
+            XCTAssertEqual(document.bounds.height, height, accuracy: 1)
+        }
+    }
+
     func testAdaptiveSurfacesStayOpaqueDistinctAndReadable() throws {
         let colors = [WorkspacePalette.editor, WorkspacePalette.toolbar, WorkspacePalette.sidebar, WorkspacePalette.quickAccess, WorkspacePalette.selection, WorkspacePalette.separator]
         for color in colors {
@@ -84,7 +122,8 @@ import UniformTypeIdentifiers
                 host.view.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(180))
                 XCTAssertEqual(host.view.bounds.width, width, accuracy: 1)
                 XCTAssertEqual(host.view.bounds.height, height, accuracy: 1)
-                XCTAssertEqual(window.title, "Plain Things")
+                XCTAssertTrue(window.title.isEmpty)
+                XCTAssertEqual(window.titleVisibility, .hidden)
                 let bitmap = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
                 host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
                 try verifyRecentlyDeletedCenter(bitmap, width: width, height: height, dark: appearance == "Dark")

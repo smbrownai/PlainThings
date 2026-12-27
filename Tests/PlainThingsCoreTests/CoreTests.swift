@@ -24,17 +24,16 @@ final class PersistenceTests: XCTestCase {
         XCTAssertNil(note.blockBreaks)
     }
 
-    func testGroupedSidebarPreservesPinAndGroupOrdering() {
+    func testGroupedSidebarSortsWithinEachHashtag() {
         let first = NoteBuffer(title: "B", text: "1", hashtags: ["work"])
         let second = NoteBuffer(title: "A", text: "2", hashtags: ["work", "home"])
         let third = NoteBuffer(title: "C", text: "3")
         let notes = [first, second, third]
-        for order in SidebarOrder.allCases {
-            let pins = [second.id, UUID(), first.id]
-            let grouped = order.rows(notes, pins: pins, grouped: true)
-            XCTAssertEqual(grouped.pinned, [second, first])
-            XCTAssertEqual(grouped.others, order.rows(notes, pins: []).others)
-            XCTAssertEqual(order.rows(notes, pins: pins).others, [third])
+        for ascending in [true, false] {
+            let rows = SidebarOrder(field: .name, ascending: ascending).rows(notes)
+            let groups = BufferHashtags.groups(in: rows)
+            XCTAssertEqual(groups.map(\.title), ["#home", "#work", "Untagged"])
+            XCTAssertEqual(groups.map(\.notes), [[second], ascending ? [second, first] : [first, second], [third]])
         }
     }
 

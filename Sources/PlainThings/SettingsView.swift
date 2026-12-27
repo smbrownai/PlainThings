@@ -44,7 +44,7 @@ struct SettingsView: View {
     var model: AppModel? = nil
     @State private var search = ""
     @AppStorage("showLineNumbers") private var showLineNumbers = false
-    @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder.createdAscending
+    @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder()
     @AppStorage(EditorWidth.preferenceKey) private var editorWidth = EditorWidth.full
     @AppStorage("showSidebar") private var sidebar = true
     @AppStorage("showTabs") private var tabs = true
@@ -144,9 +144,9 @@ struct SettingsView: View {
                     ForEach(EditorWidth.allCases, id: \.self) { Text($0.label) }
                 }.labelsHidden().frame(width: 140, alignment: .trailing)
             }
-            SettingsRow("Sidebar order", detail: "Pinned buffers keep their manual order.") {
-                Picker("Sidebar order", selection: $sidebarOrder) {
-                    ForEach(SidebarOrder.allCases, id: \.self) { Text($0.label) }
+            SettingsRow("Sidebar order", detail: "Change direction beside Group by Hashtag.") {
+                Picker("Sidebar order", selection: $sidebarOrder.field) {
+                    ForEach(SidebarOrder.Field.allCases, id: \.self) { Text($0.label) }
                 }.labelsHidden().frame(width: 225, alignment: .trailing)
             }
             SettingsRow("Show buffer sidebar") { Toggle("Show buffer sidebar", isOn: $sidebar).labelsHidden() }

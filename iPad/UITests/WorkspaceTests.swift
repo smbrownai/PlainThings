@@ -20,6 +20,12 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(grouping.value as? String, "0")
     grouping.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
     XCTAssertEqual(grouping.value as? String, "1")
+    let direction = app.buttons["Sort direction"].firstMatch
+    XCTAssertTrue(direction.waitForExistence(timeout: 3))
+    XCTAssertEqual(direction.value as? String, "Ascending")
+    direction.tap()
+    XCTAssertEqual(direction.value as? String, "Descending")
+    XCTAssertEqual(grouping.value as? String, "1")
     edit.tap()
     app.buttons["toggleTag.planning"].firstMatch.tap()
     if app.buttons["Done"].firstMatch.exists { app.buttons["Done"].firstMatch.tap() }
@@ -262,9 +268,12 @@ final class WorkspaceTests: XCTestCase {
     app.buttons["Narrow"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Text width, Narrow"].firstMatch.waitForExistence(timeout: 3))
     let editor = app.textViews["editor"]
-    app.buttons["Sidebar order, Date Created (ascending)"].firstMatch.tap()
-    app.buttons["Buffer Size (descending)"].firstMatch.tap()
-    XCTAssertTrue(app.buttons["Sidebar order, Buffer Size (descending)"].firstMatch.waitForExistence(timeout: 3))
+    app.buttons["Sidebar order, Date Created"].firstMatch.tap()
+    for field in ["Date Created", "Date Modified", "Buffer Name", "Buffer Size"] {
+      XCTAssertTrue(app.buttons[field].firstMatch.waitForExistence(timeout: 3), field)
+    }
+    app.buttons["Buffer Size"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Sidebar order, Buffer Size"].firstMatch.waitForExistence(timeout: 3))
     let splitWidth = editor.frame.width
     app.switches["Show buffer sidebar"].firstMatch.coordinate(
       withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()

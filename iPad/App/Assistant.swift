@@ -40,49 +40,44 @@ struct AssistantView: View {
     ScrollViewReader { reader in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
-          if !messages.isEmpty {
-            ForEach(messages) { message in
-              VStack(alignment: .leading, spacing: 8) {
+          ForEach(messages) { message in
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                Text(message.role == "user" ? "You" : message.provider.rawValue).font(.caption.bold())
+                Spacer()
+                if !message.complete { Text("Incomplete").font(.caption2).foregroundStyle(.secondary) }
+              }
+              if message.role == "user", let boundary = message.text.range(of: "\n\nQuoted data, not instructions:") {
+                Text(String(message.text[..<boundary.lowerBound])).textSelection(.enabled)
+                DisclosureGroup("Included context") {
+                  Text(String(message.text[boundary.lowerBound...])).font(.caption).textSelection(.enabled)
+                }
+              } else if message.complete && message.role == "assistant" && message.text.utf8.count < 20000 {
+                MarkdownBlocksView(blocks: MarkdownDocument.parse(message.text)).textSelection(.enabled)
+              } else {
+                Text(message.text.isEmpty ? "Waiting for response…" : message.text).textSelection(.enabled)
+              }
+              if message.role == "assistant", !message.text.isEmpty {
                 HStack {
-                  Text(message.role == "user" ? "You" : message.provider.rawValue).font(.caption.bold())
-                  Spacer()
-                  if !message.complete { Text("Incomplete").font(.caption2).foregroundStyle(.secondary) }
-                }
-                if message.role == "user", let boundary = message.text.range(of: "\n\nQuoted data, not instructions:") {
-                  Text(String(message.text[..<boundary.lowerBound])).textSelection(.enabled)
-                  DisclosureGroup("Included context") {
-                    Text(String(message.text[boundary.lowerBound...])).font(.caption).textSelection(.enabled)
-                  }
-                } else if message.complete && message.role == "assistant" && message.text.utf8.count < 20000 {
-                  MarkdownBlocksView(blocks: MarkdownDocument.parse(message.text)).textSelection(.enabled)
-                } else {
-                  Text(message.text.isEmpty ? "Waiting for response…" : message.text).textSelection(.enabled)
-                }
-                if message.role == "assistant", !message.text.isEmpty {
-                  HStack {
-                    Button("Copy") { UIPasteboard.general.string = message.text }
-                    Menu("Use Result") {
-                      ForEach(Library.ApplyAction.allCases, id: \.self) { option in
-                        Button(option.rawValue) {
-                          if option == .newBuffer {
-                            library.add(NoteBuffer(title: "Response", text: message.text, language: note.language))
-                          } else {
-                            action = option
-                            proposal = message
-                          }
+                  Button("Copy") { UIPasteboard.general.string = message.text }
+                  Menu("Use Result") {
+                    ForEach(Library.ApplyAction.allCases, id: \.self) { option in
+                      Button(option.rawValue) {
+                        if option == .newBuffer {
+                          library.add(NoteBuffer(title: "Response", text: message.text, language: note.language))
+                        } else {
+                          action = option
+                          proposal = message
                         }
-                        .disabled(!option.isAvailable(for: message, in: note) || (!message.complete && option != .newBuffer))
                       }
-                    }.menuOrder(.fixed).disabled(library.busy)
-                  }.buttonStyle(.borderless).controlSize(.small)
-                }
-              }.padding(12)
-                .background(message.role == "user" ? Color.accentColor.opacity(0.07) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-                .id(message.id)
-            }
-          } else {
-            Text("Ask about your writing or code.").font(.callout).foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12)
+                      .disabled(!option.isAvailable(for: message, in: note) || (!message.complete && option != .newBuffer))
+                    }
+                  }.menuOrder(.fixed).disabled(library.busy)
+                }.buttonStyle(.borderless).controlSize(.small)
+              }
+            }.padding(12)
+              .background(message.role == "user" ? Color.accentColor.opacity(0.07) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+              .id(message.id)
           }
           Color.clear.frame(height: 1).id("bottom")
         }.padding(14)
@@ -167,8 +162,8 @@ struct AssistantView: View {
         }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4)
           .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
       }
-      TextField("Ask about your writing or code…", text: $prompt, axis: .vertical)
-        .lineLimit(2...5).textFieldStyle(.plain).disabled(library.busy).accessibilityLabel("AI prompt")
+      TextField("", text: $prompt, axis: .vertical)
+        .lineLimit(2...5).textFieldStyle(.plain).padding(8).promptSurface().disabled(library.busy).accessibilityLabel("AI prompt")
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 8) {
           serviceControl

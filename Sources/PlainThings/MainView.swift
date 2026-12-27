@@ -4,7 +4,7 @@ import PlainThingsCore
 struct MainView: View {
     @AppStorage("openAIAuthentication") private var openAIAuthentication = OpenAIAuthentication.apiKey.rawValue
     @Bindable var model: AppModel
-    @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder.createdAscending
+    @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder()
     @AppStorage("alwaysOnTop") private var alwaysOnTop = false
     @AppStorage("showSidebar") private var sidebar = true
     @AppStorage("showTabs") private var tabs = true
@@ -38,6 +38,7 @@ struct MainView: View {
         .preferredColorScheme(ColorTheme.saved(appearance).scheme)
         .toolbarBackground(Color(nsColor: WorkspacePalette.toolbar), for: .windowToolbar)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .toolbar(removing: .title)
         .toolbar {
             if !model.showVersionCatalog && model.versionTarget == nil && model.loaded && !model.isLocked && !model.isShielded {
                 workspaceToolbar
@@ -153,6 +154,7 @@ struct MainView: View {
                     .buttonStyle(.plain).help("Toggle quick-access bar").accessibilityLabel("Toggle quick-access bar").accessibilityValue(tabs ? "Shown" : "Hidden")
             }.disabled(model.showSettings || !model.canEdit)
         }.sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItemGroup(placement: .primaryAction) {
             Group {
                 Button { model.create() } label: { WorkspaceToolbarSymbol(name: "plus") }.buttonStyle(.plain).help("New buffer").accessibilityLabel("New buffer")
@@ -192,20 +194,20 @@ struct MainView: View {
                     if !Task.isCancelled, model.searchRevision == revision, search == query { matches = ids }
                 }
             TagFilterSuggestions(search: $search, notes: model.buffers)
-            Toggle("Group by Hashtag", isOn: $grouped).font(.caption)
+            SidebarControls(grouped: $grouped, order: $sidebarOrder).font(.caption)
             ScrollView {
-                LazyVStack(spacing: 3) {
-                    let visible = search.isEmpty ? model.buffers : model.buffers.filter { matches.contains($0.id) }
-                    let rows = sidebarOrder.rows(visible, pins: model.pinnedIDs, grouped: grouped)
-                    if grouped {
-                        if !rows.pinned.isEmpty {
-                            TagSidebarSection(title: "Pinned") { ForEach(rows.pinned) { sidebarRow($0) } }
-                        }
-                        ForEach(BufferHashtags.groups(in: rows.others)) { group in
+                let visible = search.isEmpty ? model.buffers : model.buffers.filter { matches.contains($0.id) }
+                let rows = sidebarOrder.rows(visible)
+                if grouped {
+                    // Measure every expanded section so scrolling never revises the estimated content height.
+                    VStack(spacing: 3) {
+                        ForEach(BufferHashtags.groups(in: rows)) { group in
                             TagSidebarSection(title: group.title) { ForEach(group.notes) { sidebarRow($0) } }
                         }
-                    } else {
-                        ForEach(rows.pinned + rows.others) { sidebarRow($0) }
+                    }
+                } else {
+                    LazyVStack(spacing: 3) {
+                        ForEach(rows) { sidebarRow($0) }
                     }
                 }
             }
@@ -381,11 +383,6 @@ struct AIPanel: View {
                                 }.padding(12).background(message.role == "user" ? Color.accentColor.opacity(0.07) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10)).id(message.id)
                             }
                         }
-                        if model.current?.messages.contains(where: { $0.provider == model.provider }) != true {
-                            Text("Ask about your writing or code.")
-                                .font(.callout).foregroundStyle(colors.sidebarSecondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12)
-                        }
                         Color.clear.frame(height: 1).id("bottom")
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: model.current?.messages.last?.text) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
@@ -442,12 +439,9 @@ struct AIPanel: View {
             }
             TextEditor(text: $model.aiPrompt).font(.body).frame(height: 68)
                 .scrollContentBackground(.hidden)
-                .overlay(alignment: .topLeading) {
-                    if model.aiPrompt.isEmpty {
-                        Text("Ask about your writing or code…").foregroundStyle(colors.sidebarSecondary)
-                            .padding(.leading, 5).padding(.top, 1).allowsHitTesting(false)
-                    }
-                }.accessibilityLabel("AI prompt")
+                .padding(5)
+                .promptSurface()
+                .accessibilityLabel("AI prompt")
             HStack(spacing: 6) {
                 Picker("Service", selection: $model.provider) {
                     ForEach(Provider.allCases) { provider in

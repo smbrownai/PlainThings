@@ -70,3 +70,11 @@ struct AssistantModelStatus: View {
         if !Task.isCancelled { status = result }
     }
 }
+
+extension View {
+    func promptSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return background(Color.white.opacity(0.16), in: shape)
+            .overlay(shape.stroke(Color.primary.opacity(0.2), lineWidth: 1).allowsHitTesting(false))
+    }
+}

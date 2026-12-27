@@ -102,7 +102,7 @@ struct Workspace: View {
   @State private var title = ""
   @State private var renaming = false
   @State private var visibility = NavigationSplitViewVisibility.automatic
-  @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder.createdAscending
+  @AppStorage(SidebarOrder.preferenceKey) private var sidebarOrder = SidebarOrder()
   @AppStorage("showSidebar") private var showSidebar = true
   @AppStorage("wrapLines") private var wrapLines = true
   @AppStorage("underlineCursor") private var underlineCursor = false
@@ -124,6 +124,14 @@ struct Workspace: View {
     }
   }
 
+  private func sidebarLink(_ note: NoteBuffer) -> some View {
+    let pinned = library.pins.contains(note.id)
+    return NavigationLink(value: note.id) { sidebarLabel(note, pinned: pinned) }
+      .contextMenu {
+        Button(pinned ? "Unpin" : "Pin") { library.togglePin(note.id) }
+      }
+  }
+
   var body: some View {
     @Bindable var library = library
     NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
@@ -132,30 +140,22 @@ struct Workspace: View {
           SettingsSidebar(library: library, page: page)
         } else {
           let visible = search.isEmpty ? library.notes : library.notes.filter { matches.contains($0.id) }
-          let rows = sidebarOrder.rows(visible, pins: library.pins, grouped: grouped)
+          let rows = sidebarOrder.rows(visible)
           List(selection: $library.selection) {
-            Toggle("Group by Hashtag", isOn: $grouped)
+            SidebarControls(grouped: $grouped, order: $sidebarOrder)
             TagFilterSuggestions(search: $search, notes: library.notes)
-            if !rows.pinned.isEmpty {
-              Section("Pinned") {
-                ForEach(rows.pinned) { note in
-                  NavigationLink(value: note.id) { sidebarLabel(note, pinned: true) }
-                    .contextMenu { Button("Unpin") { library.togglePin(note.id) } }
-                }
-              }
-            }
             if grouped {
-              ForEach(BufferHashtags.groups(in: rows.others)) { group in
+              ForEach(BufferHashtags.groups(in: rows)) { group in
                 TagSidebarSection(title: group.title) {
                   ForEach(group.notes) { note in
-                    NavigationLink(value: note.id) { sidebarLabel(note, pinned: false) }
+                    sidebarLink(note)
                   }
                 }
               }
             } else {
               Section("Buffers") {
-                ForEach(rows.others) { note in
-                  NavigationLink(value: note.id) { sidebarLabel(note, pinned: false) }
+                ForEach(rows) { note in
+                  sidebarLink(note)
                 }
               }
             }
@@ -163,7 +163,7 @@ struct Workspace: View {
           .bufferSearch(library, query: $search, matches: $matches)
           .searchable(text: $search, prompt: "Search buffers")
           .onChange(of: library.selection) { _, id in if id != nil && BufferFilter(search).tags.isEmpty { search = "" } }
-          .navigationTitle("Plain Things")
+          .navigationBarTitleDisplayMode(.inline)
           .toolbar {
             Button("Settings", systemImage: "gearshape") { library.openSettings() }
           }
